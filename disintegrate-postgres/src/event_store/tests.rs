@@ -606,3 +606,29 @@ async fn it_migrates_to_v4_continuing_after_the_last_event(pool: PgPool) {
         .unwrap();
     assert_eq!(persisted[0].id(), 8);
 }
+
+#[sqlx::test]
+async fn it_appends_when_the_validation_query_excludes_all_events(pool: PgPool) {
+    use disintegrate::event_types;
+
+    let event_store = PgEventStore::<ShoppingCartEvent, Json<ShoppingCartEvent>>::try_new(
+        pool.clone(),
+        Json::default(),
+    )
+    .await
+    .unwrap();
+    insert_events(&pool, &[added_event("product_1", "cart_1")]).await;
+
+    let query = query!(ShoppingCartEvent; cart_id == "cart_1").exclude_events(event_types!(
+        ShoppingCartEvent,
+        [ShoppingCartAdded, ShoppingCartRemoved]
+    ));
+
+    let result = event_store.stream(&query).collect::<Vec<_>>().await;
+    assert_eq!(result.len(), 1, "only the end of the stream is expected");
+
+    event_store
+        .append(vec![removed_event("product_1", "cart_1")], query, 0)
+        .await
+        .unwrap();
+}
