@@ -258,7 +258,7 @@ macro_rules! filter {
 #[macro_export]
 macro_rules! union {
     ($query:expr) =>{
-        Into::<$crate::stream_query::StreamQuery<_, _>>::into($query).cast()
+        Into::<$crate::StreamQuery<_, _>>::into($query).cast()
     };
     ($query1:expr, $query2: expr) =>{
         $crate::StreamQuery::<_, _>::union(&Into::<$crate::StreamQuery<_, _>>::into($query1),&Into::<$crate::StreamQuery<_, _>>::into($query2))
