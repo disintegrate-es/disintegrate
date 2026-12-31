@@ -14,7 +14,7 @@ where
     E: Event + Clone,
     S: Serde<E>,
 {
-    builder: sqlx::QueryBuilder<'a, Postgres>,
+    builder: sqlx::QueryBuilder<Postgres>,
     events: &'a [E],
     serde: &'a S,
 }
@@ -67,8 +67,8 @@ where
                 if let Some(value) = event_identifiers.get(ident) {
                     match value {
                         disintegrate::IdentifierValue::String(value) => b.push_bind(value.clone()),
-                        disintegrate::IdentifierValue::i64(value) => b.push_bind(*value),
-                        disintegrate::IdentifierValue::Uuid(value) => b.push_bind(*value),
+                        disintegrate::IdentifierValue::i64(value) => b.push_bind(value),
+                        disintegrate::IdentifierValue::Uuid(value) => b.push_bind(value),
                     };
                 } else {
                     b.push("NULL");

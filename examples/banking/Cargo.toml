@@ -10,10 +10,10 @@ repository.workspace = true
 [dependencies]
 disintegrate = { version = "4.0.0", path = "../../disintegrate", features = ["macros", "serde-json"] }
 disintegrate-postgres = { version = "4.0.1", path = "../../disintegrate-postgres" }
-tokio = { version = "1.49.0", features = ["macros", "rt-multi-thread", "signal"] }
-serde = { version = "1.0.228", features = ["derive"] }
-thiserror = "2.0.18"
-anyhow = "1.0.102"
-dotenv = "0.15.0"
-sqlx = { version = "0.8.6", features = [ "runtime-tokio-rustls" , "postgres" ] }
-actix-web = "4.13.0"
+tokio = { version = "1.55.1", features = ["macros", "rt-multi-thread", "signal"] }
+serde = { version = "1.0.230", features = ["derive"] }
+thiserror = "2.0.28"
+anyhow = "1.0.105"
+dotenvy = "0.15.7"
+sqlx = { version = "0.9.1", features = [ "runtime-tokio", "tls-rustls-ring-webpki" , "postgres" ] }
+actix-web = { version = "4.25.2", default-features = false, features = ["macros"] }

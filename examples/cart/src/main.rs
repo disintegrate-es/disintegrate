@@ -11,7 +11,7 @@ use sqlx::{postgres::PgConnectOptions, PgPool};
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    dotenv::dotenv().unwrap();
+    dotenvy::dotenv().unwrap();
 
     // Create a PostgreSQL poll
     let connect_options = PgConnectOptions::new();

@@ -17,7 +17,7 @@ type EventStore = PgEventStore<DomainEvent, Prost<DomainEvent, proto::Event>>;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    dotenv::dotenv().unwrap();
+    dotenvy::dotenv().unwrap();
 
     tracing_subscriber::fmt()
         .with_span_events(FmtSpan::NEW | FmtSpan::CLOSE)
