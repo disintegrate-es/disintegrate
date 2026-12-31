@@ -131,11 +131,13 @@ impl<ID: EventId, E: Event + Clone> StreamQuery<ID, E> {
                 return false;
             }
 
-            if filter
-                .identifiers
-                .iter()
-                .any(|(ident, value)| event.domain_ids().get(ident) != Some(value))
-            {
+            // Like the event store, an identifier only filters the events that declare it.
+            let event_info = E::SCHEMA.event_info(event.name());
+            let domain_ids = event.domain_ids();
+            if filter.identifiers.iter().any(|(ident, value)| {
+                event_info.is_none_or(|info| info.has_domain_id(ident))
+                    && domain_ids.get(ident) != Some(value)
+            }) {
                 return false;
             }
 
@@ -353,9 +355,13 @@ impl<ID: EventId, E: Event + Clone> StreamFilter<ID, E> {
 
 #[cfg(test)]
 mod tests {
+    use crate::event::{DomainIdInfo, EventInfo};
     use crate::stream_query::StreamFilter;
     use crate::utils::tests::*;
-    use crate::{ident, IdentifierValue, StreamQuery};
+    use crate::{
+        domain_ids, ident, DomainIdSet, Event, EventSchema, IdentifierType, IdentifierValue,
+        PersistedEvent, StreamQuery,
+    };
 
     #[test]
     fn test_filter_with_no_origin_and_no_exclude_events() {
@@ -414,5 +420,108 @@ mod tests {
 
         assert!(query.matches_event("ItemAdded"));
         assert!(!query.matches_event("ItemRemoved"));
+    }
+
+    #[derive(Debug, Clone, PartialEq)]
+    enum CourseEvent {
+        CourseCreated {
+            course_id: String,
+        },
+        StudentSubscribed {
+            course_id: String,
+            student_id: String,
+        },
+    }
+
+    impl Event for CourseEvent {
+        const SCHEMA: EventSchema = EventSchema {
+            events: &["CourseCreated", "StudentSubscribed"],
+            events_info: &[
+                &EventInfo {
+                    name: "CourseCreated",
+                    domain_ids: &[&ident!(#course_id)],
+                },
+                &EventInfo {
+                    name: "StudentSubscribed",
+                    domain_ids: &[&ident!(#course_id), &ident!(#student_id)],
+                },
+            ],
+            domain_ids: &[
+                &DomainIdInfo {
+                    ident: ident!(#course_id),
+                    type_info: IdentifierType::String,
+                },
+                &DomainIdInfo {
+                    ident: ident!(#student_id),
+                    type_info: IdentifierType::String,
+                },
+            ],
+        };
+
+        fn name(&self) -> &'static str {
+            match self {
+                CourseEvent::CourseCreated { .. } => "CourseCreated",
+                CourseEvent::StudentSubscribed { .. } => "StudentSubscribed",
+            }
+        }
+
+        fn domain_ids(&self) -> DomainIdSet {
+            match self {
+                CourseEvent::CourseCreated { course_id } => domain_ids! {course_id: course_id},
+                CourseEvent::StudentSubscribed {
+                    course_id,
+                    student_id,
+                } => domain_ids! {course_id: course_id, student_id: student_id},
+            }
+        }
+    }
+
+    fn course_created(course_id: &str) -> CourseEvent {
+        CourseEvent::CourseCreated {
+            course_id: course_id.to_string(),
+        }
+    }
+
+    fn student_subscribed(course_id: &str, student_id: &str) -> CourseEvent {
+        CourseEvent::StudentSubscribed {
+            course_id: course_id.to_string(),
+            student_id: student_id.to_string(),
+        }
+    }
+
+    #[test]
+    fn it_matches_events_with_all_the_filter_identifiers() {
+        let query: StreamQuery<i64, CourseEvent> =
+            query!(CourseEvent; course_id == "c1", student_id == "s1");
+
+        assert!(query.matches(&PersistedEvent::new(1, student_subscribed("c1", "s1"))));
+        assert!(!query.matches(&PersistedEvent::new(1, student_subscribed("c1", "s2"))));
+        assert!(!query.matches(&PersistedEvent::new(1, student_subscribed("c2", "s1"))));
+    }
+
+    #[test]
+    fn it_ignores_filter_identifiers_that_the_event_does_not_declare() {
+        let query: StreamQuery<i64, CourseEvent> =
+            query!(CourseEvent; course_id == "c1", student_id == "s1");
+
+        assert!(query.matches(&PersistedEvent::new(1, course_created("c1"))));
+        assert!(!query.matches(&PersistedEvent::new(1, course_created("c2"))));
+    }
+
+    #[test]
+    fn it_does_not_match_events_up_to_the_origin() {
+        let query: StreamQuery<i64, CourseEvent> = query!(5 => CourseEvent; course_id == "c1");
+
+        assert!(!query.matches(&PersistedEvent::new(5, course_created("c1"))));
+        assert!(query.matches(&PersistedEvent::new(6, course_created("c1"))));
+    }
+
+    #[test]
+    fn it_does_not_match_excluded_events() {
+        let query: StreamQuery<i64, CourseEvent> = query!(CourseEvent; course_id == "c1")
+            .exclude_events(event_types!(CourseEvent, [CourseCreated]));
+
+        assert!(!query.matches(&PersistedEvent::new(1, course_created("c1"))));
+        assert!(query.matches(&PersistedEvent::new(1, student_subscribed("c1", "s1"))));
     }
 }
