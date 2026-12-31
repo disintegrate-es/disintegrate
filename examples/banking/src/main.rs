@@ -27,7 +27,7 @@ pub struct Error {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    dotenv::dotenv().unwrap();
+    dotenvy::dotenv().unwrap();
 
     let connect_options = PgConnectOptions::new();
     let pool = PgPool::connect_with(connect_options).await?;

@@ -54,7 +54,8 @@ where
             &self.schema,
             Vec::new(),
             Codec::Deflate(DeflateSettings::default()),
-        );
+        )
+        .expect("avro writer creation should not fail");
         writer
             .append_ser(target)
             .expect("avro serialization should not fail");

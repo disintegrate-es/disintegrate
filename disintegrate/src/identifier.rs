@@ -190,6 +190,8 @@ impl Display for IdentifierError {
     }
 }
 
+// `FromStr` cannot be implemented: `Identifier` borrows a `&'static str`.
+#[allow(clippy::try_from_instead_of_from_str)]
 impl TryFrom<&'static str> for Identifier {
     type Error = IdentifierError;
 
