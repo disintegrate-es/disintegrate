@@ -114,7 +114,11 @@ where
             .push_stream_query(&query.change_origin(version))
             .push(")");
 
-        let exists: bool = exists_qb.build_query_scalar().fetch_one(&mut **tx).await?;
+        let exists: bool = exists_qb
+            .build_query_scalar()
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_concurrency_err)?;
         if exists {
             return Err(Error::Concurrency);
         }
@@ -123,7 +127,8 @@ where
         let event_ids: Vec<PgEventId> = insert
             .build()
             .fetch_all(&mut **tx)
-            .await?
+            .await
+            .map_err(map_concurrency_err)?
             .into_iter()
             .map(|r| r.get(0))
             .collect();
