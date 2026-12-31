@@ -7,7 +7,6 @@ use crate::event::EventId;
 use crate::stream_query::StreamQuery;
 use crate::{all_the_tuples, union, BoxDynError, StateSnapshotter, StreamItem};
 use async_trait::async_trait;
-use paste::paste;
 use std::error::Error as StdError;
 use std::ops::Deref;
 
@@ -59,7 +58,7 @@ pub trait MultiState<ID: EventId, E: Event + Clone> {
 
 macro_rules! impl_multi_state {
     (
-        [$($ty:ident),*], $last:ident
+        [$(($ty:ident, $var:ident)),*], ($last:ident, $last_var:ident)
     ) => {
         #[allow(unused_parens)]
         impl<ID: EventId, E, $($ty,)* $last> MultiState<ID, E> for ($(StatePart<ID, $ty>,)* StatePart<ID, $last>)
@@ -77,34 +76,28 @@ macro_rules! impl_multi_state {
         {
             fn mutate_all<I: Into<StreamItem<ID, E>>>(&mut self, item: I) {
                 let item = item.into();
-                paste! {
-                    let ($([<state_ $ty:lower>],)* [<state_ $last:lower>])= self;
-                    $(
-                        if [<state_ $ty:lower>].matches_item(&item) {
-                            [<state_ $ty:lower>].mutate_part(item.clone());
-                        }
-                    )*
-                    if [<state_ $last:lower>].matches_item(&item) {
-                         [<state_ $last:lower>].mutate_part(item.clone());
+                let ($($var,)* $last_var) = self;
+                $(
+                    if $var.matches_item(&item) {
+                        $var.mutate_part(item.clone());
                     }
+                )*
+                if $last_var.matches_item(&item) {
+                    $last_var.mutate_part(item.clone());
                 }
             }
 
             fn query_all(&self) -> StreamQuery<ID, E> {
-                paste!{
-                    let ($([<state_ $ty:lower>],)* [<state_ $last:lower>])= self;
-                    union!($([<state_ $ty:lower>].query_part(),)* [<state_ $last:lower>].query_part())
-                }
+                let ($($var,)* $last_var) = self;
+                union!($($var.query_part(),)* $last_var.query_part())
             }
             fn version(&self) -> ID {
-                paste!{
-                    let ($([<state_ $ty:lower>],)* [<state_ $last:lower>])= self;
-                    let version = [<state_ $last:lower>].version();
-                    $(
-                        let version = version.max([<state_ $ty:lower>].version());
-                    )*
-                    version
-                }
+                let ($($var,)* $last_var) = self;
+                let version = $last_var.version();
+                $(
+                    let version = version.max($var.version());
+                )*
+                version
             }
         }
     }
@@ -147,7 +140,7 @@ pub trait MultiStateSnapshot<ID: EventId, T: StateSnapshotter<ID>> {
 
 macro_rules! impl_multi_state_snapshot {
     (
-        [$($ty:ident),*], $last:ident
+        [$(($ty:ident, $var:ident)),*], ($last:ident, $last_var:ident)
     ) => {
         #[async_trait]
         #[allow(unused_parens)]
@@ -158,28 +151,22 @@ macro_rules! impl_multi_state_snapshot {
             $last: StateQuery + Serialize + DeserializeOwned + 'static,
         {
             async fn load_all(&mut self, backend: &B) -> ID {
-                paste! {
-
-                    let ($([<state_ $ty:lower>],)* [<state_ $last:lower>]) = self;
-                    *[<state_ $last:lower>] = backend.load_snapshot([<state_ $last:lower>].clone()).await;
-                    let last_event_id = [<state_ $last:lower>].version;
-                    $(
-                        *[<state_ $ty:lower>] = backend.load_snapshot([<state_ $ty:lower>].clone()).await;
-                        let last_event_id = last_event_id.max([<state_ $ty:lower>].version);
-                    )*
-                }
+                let ($($var,)* $last_var) = self;
+                *$last_var = backend.load_snapshot($last_var.clone()).await;
+                let last_event_id = $last_var.version;
+                $(
+                    *$var = backend.load_snapshot($var.clone()).await;
+                    let last_event_id = last_event_id.max($var.version);
+                )*
                 last_event_id
             }
 
             async fn store_all(&self, backend: &B) -> Result<(), BoxDynError>{
-                paste!{
-
-                    let ($([<state_ $ty:lower>],)* [<state_ $last:lower>]) = self;
-                    $(
-                    backend.store_snapshot(&[<state_ $ty:lower>]).await?;
-                    )*
-                    backend.store_snapshot(&[<state_ $last:lower>]).await?;
-                }
+                let ($($var,)* $last_var) = self;
+                $(
+                    backend.store_snapshot(&$var).await?;
+                )*
+                backend.store_snapshot(&$last_var).await?;
                 Ok(())
             }
         }
@@ -320,7 +307,7 @@ pub trait IntoState<T>: Sized {
 
 macro_rules! impl_from_state {
     (
-        [$($ty:ident),*], $last:ident
+        [$(($ty:ident, $var:ident)),*], ($last:ident, $last_var:ident)
     ) => {
         #[allow(unused_parens)]
         impl<ID, $($ty,)* $last> IntoStatePart<ID, ($($ty,)* $last)> for ($($ty,)* $last) where
@@ -329,11 +316,9 @@ macro_rules! impl_from_state {
             $last: StateQuery,
         {
             type Target = ($(StatePart<ID, $ty>,)* StatePart<ID, $last>);
-            paste::paste! {
-                fn into_state_part(self) -> ($(StatePart<ID, $ty>,)*StatePart<ID, $last>){
-                    let ($([<state_ $ty:lower>],)* [<state_ $last:lower>])= self;
-                    ($(StatePart{ inner: [<state_ $ty:lower>], version: Default::default(), applied_events: 0},)* StatePart{inner: [<state_ $last:lower>], version: Default::default(), applied_events: 0})
-                }
+            fn into_state_part(self) -> ($(StatePart<ID, $ty>,)*StatePart<ID, $last>){
+                let ($($var,)* $last_var) = self;
+                ($(StatePart{ inner: $var, version: Default::default(), applied_events: 0},)* StatePart{inner: $last_var, version: Default::default(), applied_events: 0})
             }
         }
 
@@ -343,11 +328,9 @@ macro_rules! impl_from_state {
             $($ty: StateQuery,)*
             $last: StateQuery,
         {
-            paste::paste! {
-                fn into_state(self) -> ($($ty,)* $last){
-                    let ($([<state_ $ty:lower>],)* [<state_ $last:lower>])= self;
-                    ($( [<state_ $ty:lower>].inner,)* [<state_ $last:lower>].inner)
-                }
+            fn into_state(self) -> ($($ty,)* $last){
+                let ($($var,)* $last_var) = self;
+                ($($var.inner,)* $last_var.inner)
             }
         }
     }

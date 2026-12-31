@@ -67,10 +67,10 @@ pub mod serde {
 #[macro_export]
 macro_rules! all_the_tuples {
     ($name:ident) => {
-        $name!([], T1);
-        $name!([T1], T2);
-        $name!([T1, T2], T3);
-        $name!([T1, T2, T3], T4);
-        $name!([T1, T2, T3, T4], T5);
+        $name!([], (T1, t1));
+        $name!([(T1, t1)], (T2, t2));
+        $name!([(T1, t1), (T2, t2)], (T3, t3));
+        $name!([(T1, t1), (T2, t2), (T3, t3)], (T4, t4));
+        $name!([(T1, t1), (T2, t2), (T3, t3), (T4, t4)], (T5, t5));
     };
 }
