@@ -20,7 +20,7 @@ mod tests;
 /// PostgreSQL implementation for the `Snapshotter` trait.
 ///
 /// The `PgSnapshotter` struct implements the `Snapshotter` trait for PostgreSQL databases.
-/// It allows for stroring and retrieving snapshots of `StateQuery` from PostgreSQL database.
+/// It allows for storing and retrieving snapshots of `StateQuery` from PostgreSQL database.
 #[derive(Clone)]
 pub struct PgSnapshotter {
     pool: PgPool,
@@ -125,8 +125,8 @@ fn snapshot_id(state_name: &str, query: &str) -> Uuid {
 fn query_key<E: Event + Clone>(query: &StreamQuery<PgEventId, E>) -> String {
     let mut result = String::new();
     for f in query.filters() {
-        let excluded_events = if let Some(exclued_events) = f.excluded_events() {
-            format!("-{}", exclued_events.join(","))
+        let excluded_events = if let Some(excluded_events) = f.excluded_events() {
+            format!("-{}", excluded_events.join(","))
         } else {
             "".to_string()
         };
