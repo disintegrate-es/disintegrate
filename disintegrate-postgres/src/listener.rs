@@ -34,7 +34,7 @@ where
 {
     executors: Vec<Box<dyn EventListenerExecutor<E> + Send + Sync>>,
     event_store: PgEventStore<E, S>,
-    intialize: bool,
+    initialize: bool,
     shutdown_token: CancellationToken,
 }
 
@@ -57,7 +57,7 @@ where
             event_store,
             executors: vec![],
             shutdown_token: CancellationToken::new(),
-            intialize: true,
+            initialize: true,
         }
     }
 
@@ -73,7 +73,7 @@ where
     ///
     /// The updated `PgEventListener` instance with the `uninitialized` flag set.
     pub fn uninitialized(mut self) -> Self {
-        self.intialize = false;
+        self.initialize = false;
         self
     }
 
@@ -81,7 +81,7 @@ where
     ///
     /// # Parameters
     ///
-    /// * `event_listner`: An implementation of the `EventListener` trait for the specified event type `QE`.
+    /// * `event_listener`: An implementation of the `EventListener` trait for the specified event type `QE`.
     /// * `config`: A `PgEventListenerConfig` instance representing the configuration for the event listener.
     ///
     /// # Returns
@@ -98,7 +98,7 @@ where
         <QE as TryFrom<E>>::Error: StdError + Send + Sync,
         L::Error: Send + Sync + 'static,
     {
-        self.executors.push(Box::new(PgEventListerExecutor::new(
+        self.executors.push(Box::new(PgEventListenerExecutor::new(
             self.event_store.clone(),
             event_listener,
             self.shutdown_token.clone(),
@@ -113,7 +113,7 @@ where
     ///
     /// A `Result` indicating the success or failure of the listener process.
     pub async fn start(self) -> Result<(), Error> {
-        if self.intialize {
+        if self.initialize {
             Migrator::new(self.event_store.clone())
                 .init_listener()
                 .await?;
@@ -354,7 +354,7 @@ trait EventListenerExecutor<E: Event + Clone> {
 }
 
 /// Executor for a registered event listener, handling polling, notification, and error management.
-struct PgEventListerExecutor<L, QE, E, S, R>
+struct PgEventListenerExecutor<L, QE, E, S, R>
 where
     QE: TryFrom<E> + Event + Send + Sync + Clone,
     <QE as TryFrom<E>>::Error: Send + Sync,
@@ -373,7 +373,7 @@ where
     _event_listener_events: PhantomData<QE>,
 }
 
-impl<L, QE, E, S, R> PgEventListerExecutor<L, QE, E, S, R>
+impl<L, QE, E, S, R> PgEventListenerExecutor<L, QE, E, S, R>
 where
     E: Event + Clone + Sync + Send + 'static,
     S: Serde<E> + Clone + Send + Sync + 'static,
@@ -583,7 +583,7 @@ where
 }
 
 #[async_trait]
-impl<L, QE, E, S, R> EventListenerExecutor<E> for PgEventListerExecutor<L, QE, E, S, R>
+impl<L, QE, E, S, R> EventListenerExecutor<E> for PgEventListenerExecutor<L, QE, E, S, R>
 where
     E: Event + Clone + Sync + Send + 'static,
     S: Serde<E> + Clone + Send + Sync + 'static,
@@ -616,7 +616,7 @@ where
     }
 }
 
-impl<L, QE, E, S, R> Clone for PgEventListerExecutor<L, QE, E, S, R>
+impl<L, QE, E, S, R> Clone for PgEventListenerExecutor<L, QE, E, S, R>
 where
     QE: TryFrom<E> + Event + Send + Sync + Clone,
     <QE as TryFrom<E>>::Error: Send + Sync,

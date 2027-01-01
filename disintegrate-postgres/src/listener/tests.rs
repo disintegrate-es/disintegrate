@@ -143,7 +143,7 @@ async fn it_handles_events(pool: PgPool) {
     .await
     .unwrap();
 
-    let event_handler_executor = PgEventListerExecutor::new(
+    let event_handler_executor = PgEventListenerExecutor::new(
         event_store.clone(),
         CartEventHandler::new(pool.clone()).await.unwrap(),
         CancellationToken::new(),

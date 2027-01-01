@@ -171,6 +171,29 @@ async fn it_appends_unchecked(pool: PgPool) {
     );
 }
 
+#[sqlx::test]
+async fn it_appends_no_events(pool: PgPool) {
+    let event_store = PgEventStore::<ShoppingCartEvent, Json<ShoppingCartEvent>>::try_new(
+        pool.clone(),
+        Json::default(),
+    )
+    .await
+    .unwrap();
+
+    let query = query!(ShoppingCartEvent; cart_id == "cart_1");
+    let persisted = event_store.append(vec![], query, 0).await.unwrap();
+    assert!(persisted.is_empty());
+
+    let persisted = event_store.append_without_validation(vec![]).await.unwrap();
+    assert!(persisted.is_empty());
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
 #[track_caller]
 fn assert_event_row(
     row: &PgRow,
