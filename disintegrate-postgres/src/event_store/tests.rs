@@ -171,6 +171,29 @@ async fn it_appends_unchecked(pool: PgPool) {
     );
 }
 
+#[sqlx::test]
+async fn it_appends_no_events(pool: PgPool) {
+    let event_store = PgEventStore::<ShoppingCartEvent, Json<ShoppingCartEvent>>::try_new(
+        pool.clone(),
+        Json::default(),
+    )
+    .await
+    .unwrap();
+
+    let query = query!(ShoppingCartEvent; cart_id == "cart_1");
+    let persisted = event_store.append(vec![], query, 0).await.unwrap();
+    assert!(persisted.is_empty());
+
+    let persisted = event_store.append_without_validation(vec![]).await.unwrap();
+    assert!(persisted.is_empty());
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
 #[track_caller]
 fn assert_event_row(
     row: &PgRow,
@@ -536,4 +559,50 @@ pub async fn insert_events<E: Event + Clone + Serialize + DeserializeOwned>(
         .execute(pool)
         .await
         .unwrap();
+}
+
+#[sqlx::test]
+async fn it_migrates_to_v4_with_an_empty_event_table(pool: PgPool) {
+    let event_store = PgEventStore::<ShoppingCartEvent, Json<ShoppingCartEvent>>::try_new(
+        pool.clone(),
+        Json::default(),
+    )
+    .await
+    .unwrap();
+
+    crate::Migrator::new(event_store.clone())
+        .migrate_v3_x_x_to_v4_0_0()
+        .await
+        .unwrap();
+
+    let persisted = event_store
+        .append_without_validation(vec![added_event("product_1", "cart_1")])
+        .await
+        .unwrap();
+    assert_eq!(persisted[0].id(), 1);
+}
+
+#[sqlx::test]
+async fn it_migrates_to_v4_continuing_after_the_last_event(pool: PgPool) {
+    let event_store = PgEventStore::<ShoppingCartEvent, Json<ShoppingCartEvent>>::try_new(
+        pool.clone(),
+        Json::default(),
+    )
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO event (event_id, event_type, payload) VALUES (7, 'ShoppingCartAdded', '\\x7b7d')")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    crate::Migrator::new(event_store.clone())
+        .migrate_v3_x_x_to_v4_0_0()
+        .await
+        .unwrap();
+
+    let persisted = event_store
+        .append_without_validation(vec![added_event("product_1", "cart_1")])
+        .await
+        .unwrap();
+    assert_eq!(persisted[0].id(), 8);
 }

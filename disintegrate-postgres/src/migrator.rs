@@ -125,8 +125,10 @@ where
 
     /// Migrate the database from version 3.x.x to version 4.0.0
     pub async fn migrate_v3_x_x_to_v4_0_0(&self) -> Result<(), Error> {
+        // The sequence starts at 1, so an empty table must reset it to 1 without marking it as
+        // called: the next event id is then 1.
         sqlx::query(
-            "SELECT setval('seq_event_event_id', COALESCE((SELECT MAX(event_id) FROM event), 0))",
+            "SELECT setval('seq_event_event_id', COALESCE(MAX(event_id), 1), MAX(event_id) IS NOT NULL) FROM event",
         )
         .execute(&self.event_store.pool)
         .await?;
