@@ -139,7 +139,7 @@ where
     /// * Use `then()` for straightforward equality assertions
     /// * For asserting errors rather than events, use `then_err()` instead.
     #[track_caller]
-    pub fn then_assert(self, assertion: impl FnOnce(&Vec<R>)) {
+    pub fn then_assert(self, assertion: impl FnOnce(&[R])) {
         assertion(&self._step.result.unwrap());
     }
 
