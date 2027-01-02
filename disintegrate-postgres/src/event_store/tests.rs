@@ -606,3 +606,38 @@ async fn it_migrates_to_v4_continuing_after_the_last_event(pool: PgPool) {
         .unwrap();
     assert_eq!(persisted[0].id(), 8);
 }
+
+#[sqlx::test]
+async fn it_reports_concurrent_conflicting_appends_as_concurrency_errors(pool: PgPool) {
+    let event_store = PgEventStore::<ShoppingCartEvent, Json<ShoppingCartEvent>>::try_new(
+        pool.clone(),
+        Json::default(),
+    )
+    .await
+    .unwrap();
+
+    let appends = (0..64).map(|i| {
+        let event_store = event_store.clone();
+        tokio::spawn(async move {
+            let query = query!(ShoppingCartEvent; cart_id == "cart_1");
+            event_store
+                .append(
+                    vec![added_event(&format!("product_{i}"), "cart_1")],
+                    query,
+                    0,
+                )
+                .await
+        })
+    });
+    let results = futures::future::join_all(appends).await;
+
+    let mut succeeded = 0;
+    for result in results {
+        match result.unwrap() {
+            Ok(_) => succeeded += 1,
+            Err(Error::Concurrency) => {}
+            Err(err) => panic!("expected a concurrency error, got: {err:?}"),
+        }
+    }
+    assert_eq!(succeeded, 1);
+}
