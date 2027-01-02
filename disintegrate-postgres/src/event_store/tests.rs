@@ -560,3 +560,49 @@ pub async fn insert_events<E: Event + Clone + Serialize + DeserializeOwned>(
         .await
         .unwrap();
 }
+
+#[sqlx::test]
+async fn it_migrates_to_v4_with_an_empty_event_table(pool: PgPool) {
+    let event_store = PgEventStore::<ShoppingCartEvent, Json<ShoppingCartEvent>>::try_new(
+        pool.clone(),
+        Json::default(),
+    )
+    .await
+    .unwrap();
+
+    crate::Migrator::new(event_store.clone())
+        .migrate_v3_x_x_to_v4_0_0()
+        .await
+        .unwrap();
+
+    let persisted = event_store
+        .append_without_validation(vec![added_event("product_1", "cart_1")])
+        .await
+        .unwrap();
+    assert_eq!(persisted[0].id(), 1);
+}
+
+#[sqlx::test]
+async fn it_migrates_to_v4_continuing_after_the_last_event(pool: PgPool) {
+    let event_store = PgEventStore::<ShoppingCartEvent, Json<ShoppingCartEvent>>::try_new(
+        pool.clone(),
+        Json::default(),
+    )
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO event (event_id, event_type, payload) VALUES (7, 'ShoppingCartAdded', '\\x7b7d')")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    crate::Migrator::new(event_store.clone())
+        .migrate_v3_x_x_to_v4_0_0()
+        .await
+        .unwrap();
+
+    let persisted = event_store
+        .append_without_validation(vec![added_event("product_1", "cart_1")])
+        .await
+        .unwrap();
+    assert_eq!(persisted[0].id(), 8);
+}
