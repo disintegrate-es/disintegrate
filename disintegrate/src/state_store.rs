@@ -30,6 +30,19 @@ pub struct LoadedState<ID: EventId, S> {
 }
 
 impl<ID: EventId, S> LoadedState<ID, S> {
+    /// Creates a new loaded state.
+    ///
+    /// It lets custom `LoadState` implementations return the state they built.
+    ///
+    /// # Parameters
+    ///
+    /// - `state`: The loaded state.
+    /// - `version`: The version of the event store the state was built from, used to detect
+    ///   conflicts when the decision is persisted.
+    pub fn new(state: S, version: ID) -> Self {
+        Self { state, version }
+    }
+
     /// Returns a reference to the loaded state.
     pub fn state(&self) -> &S {
         &self.state
@@ -289,7 +302,8 @@ mod test {
         let event_store = MockEventStore::new(mock_store);
         let state_store = EventSourcedStateStore::new(event_store, NoSnapshot);
         let state = (Cart::new("c1"), Cart::new("c2"));
-        let loaded_state = LoadedState { state, version: 1 };
+        let loaded_state = LoadedState::new(state, 1);
+        assert_eq!(loaded_state.version(), 1);
         state_store
             .persist(loaded_state, vec![item_added_event("p2", "c1")], None)
             .await
