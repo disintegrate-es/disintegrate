@@ -147,6 +147,7 @@ impl<ID: EventId, E: Event + Clone> StreamQuery<ID, E> {
         })
     }
 
+    /// Checks if the stream query can match an event with the given name.
     pub fn matches_event(&self, event: &str) -> bool {
         self.filters.iter().any(|filter| {
             if let Some(excluded_events) = &filter.excluded_events {
@@ -154,7 +155,7 @@ impl<ID: EventId, E: Event + Clone> StreamQuery<ID, E> {
                     return false;
                 }
             }
-            true
+            filter.events.contains(&event)
         })
     }
 }
@@ -352,10 +353,9 @@ impl<ID: EventId, E: Event + Clone> StreamFilter<ID, E> {
 
 #[cfg(test)]
 mod tests {
-    use crate::ident;
     use crate::stream_query::StreamFilter;
     use crate::utils::tests::*;
-    use crate::IdentifierValue;
+    use crate::{ident, IdentifierValue, StreamQuery};
 
     #[test]
     fn test_filter_with_no_origin_and_no_exclude_events() {
@@ -396,5 +396,23 @@ mod tests {
             filter.identifiers[&ident!(#cart_id)],
             IdentifierValue::i64(42)
         );
+    }
+
+    #[test]
+    fn it_matches_event_names_of_the_query() {
+        let query: StreamQuery<i64, ShoppingCartEvent> = query!(ShoppingCartEvent);
+
+        assert!(query.matches_event("ItemAdded"));
+        assert!(query.matches_event("ItemRemoved"));
+        assert!(!query.matches_event("UnknownEvent"));
+    }
+
+    #[test]
+    fn it_does_not_match_excluded_event_names() {
+        let query: StreamQuery<i64, ShoppingCartEvent> = query!(ShoppingCartEvent)
+            .exclude_events(event_types!(ShoppingCartEvent, [ItemRemoved]));
+
+        assert!(query.matches_event("ItemAdded"));
+        assert!(!query.matches_event("ItemRemoved"));
     }
 }
