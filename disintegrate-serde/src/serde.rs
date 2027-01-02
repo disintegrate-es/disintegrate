@@ -14,12 +14,27 @@ pub mod protobuf;
 /// Serialization and deserialization error.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// an error occurred during the serialization of the data
+    #[error("serialization error: {0}")]
+    Serialization(#[source] Box<dyn std::error::Error + Sync + Send>),
     /// an error occurred during the deserialization of the data
     #[error("deserialization error: {0}")]
     Deserialization(#[source] Box<dyn std::error::Error + Sync + Send>),
     /// an error occurred while converting the persisted data to the application data
     #[error("conversion error")]
     Conversion,
+}
+
+impl Error {
+    /// Wraps the error of a serialization backend into [`Error::Serialization`].
+    pub fn serialization<E: std::error::Error + Sync + Send + 'static>(err: E) -> Self {
+        Self::Serialization(Box::new(err))
+    }
+
+    /// Wraps the error of a deserialization backend into [`Error::Deserialization`].
+    pub fn deserialization<E: std::error::Error + Sync + Send + 'static>(err: E) -> Self {
+        Self::Deserialization(Box::new(err))
+    }
 }
 
 /// Defines the behavior for serializing values of type `T`.
@@ -32,8 +47,9 @@ pub trait Serializer<T> {
     ///
     /// # Returns
     ///
-    /// A byte vector containing the serialized representation of the value.
-    fn serialize(&self, value: T) -> Vec<u8>;
+    /// A `Result` containing a byte vector with the serialized representation of the value
+    /// on success, or an error on failure.
+    fn serialize(&self, value: T) -> Result<Vec<u8>, Error>;
 }
 
 /// Defines the behavior for deserializing values of type `T`.

@@ -125,7 +125,7 @@ where
 
         let mut insert = InsertEventsBuilder::new(&events, &self.serde);
         let event_ids: Vec<PgEventId> = insert
-            .build()
+            .build()?
             .fetch_all(&mut **tx)
             .await
             .map_err(map_database_err)?
@@ -311,7 +311,7 @@ where
 
         let mut insert = InsertEventsBuilder::new(&events, &self.serde);
         let event_ids: Vec<PgEventId> = insert
-            .build()
+            .build()?
             .fetch_all(&mut *tx)
             .await?
             .into_iter()

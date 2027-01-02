@@ -48,18 +48,16 @@ where
     /// # Returns
     ///
     /// Serialized bytes representing the value in Avro format.
-    fn serialize(&self, value: I) -> Vec<u8> {
+    fn serialize(&self, value: I) -> Result<Vec<u8>, Error> {
         let target = O::from(value);
         let mut writer = Writer::with_codec(
             &self.schema,
             Vec::new(),
             Codec::Deflate(DeflateSettings::default()),
         )
-        .expect("avro writer creation should not fail");
-        writer
-            .append_ser(target)
-            .expect("avro serialization should not fail");
-        writer.into_inner().expect("encoded avro should not fail")
+        .map_err(Error::serialization)?;
+        writer.append_ser(target).map_err(Error::serialization)?;
+        writer.into_inner().map_err(Error::serialization)
     }
 }
 
@@ -146,7 +144,7 @@ mod tests {
         let input = InputData { value: 42 };
 
         // Serialize the input data
-        let serialized = avro.serialize(input.clone());
+        let serialized = avro.serialize(input.clone()).unwrap();
 
         // Deserialize the serialized data
         let deserialized: InputData = avro.deserialize(serialized).unwrap();
