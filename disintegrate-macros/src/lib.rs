@@ -1,11 +1,12 @@
 mod event;
+mod krate;
 mod state_query;
 mod symbol;
 
 extern crate proc_macro;
 
 use proc_macro::TokenStream;
-use proc_macro2::{Ident, TokenStream as TokenStream2};
+use proc_macro2::Ident;
 
 use syn::{parse_macro_input, DeriveInput};
 
@@ -24,8 +25,8 @@ use syn::{parse_macro_input, DeriveInput};
 /// use disintegrate::Event;
 ///
 /// #[derive(Event)]
-/// #[stream(UserEvent, [UserRegistered, UserUpdated])]
-/// #[stream(OrderEvent, [OrderCreated, OrderCancelled])]
+/// #[stream(UserEvent, [UserCreated, UserUpdated])]
+/// #[stream(OrderEvent, [OrderCreated, OrderCancelled], derive(Eq, Hash))]
 /// enum DomainEvent{
 ///     UserCreated {
 ///         #[id]
@@ -50,9 +51,13 @@ use syn::{parse_macro_input, DeriveInput};
 /// }
 /// ```
 ///
-/// In this example, the `OrderEvent` enum is marked as an event by deriving the `Event` trait. The
+/// In this example, the `DomainEvent` enum is marked as an event by deriving the `Event` trait. The
 /// `#[stream]` attribute specifies the event stream name and the list of variants to include in the stream, while the `#[id]` attribute is used
 /// to specify the domain identifiers of each variant.
+///
+/// The generated stream enums always derive `Clone`, `Debug` and `PartialEq`. Further traits
+/// can be derived on them with the optional `derive(..)` argument of the `#[stream]`
+/// attribute, as shown for `OrderEvent` above.
 #[proc_macro_derive(Event, attributes(stream, id))]
 pub fn event(input: TokenStream) -> TokenStream {
     let ast = parse_macro_input!(input as DeriveInput);
@@ -106,17 +111,21 @@ pub fn state_query(input: TokenStream) -> TokenStream {
         .into()
 }
 
-fn reserved_identifier_names(identifiers_fields: &[&Ident]) -> Option<TokenStream2> {
+/// Rejects domain identifiers named after a column the event store uses for its own
+/// bookkeeping. Mirrors `disintegrate_postgres::RESERVED_DOMAIN_ID_NAMES`, which the store
+/// migration checks at startup; it is duplicated here because a proc-macro crate cannot
+/// depend on the storage backend.
+fn reserved_identifier_names(identifiers_fields: &[&Ident]) -> syn::Result<()> {
     const RESERVED_NAMES: &[&str] = &["event_id", "payload", "event_type", "inserted_at"];
 
-    identifiers_fields
+    match identifiers_fields
         .iter()
         .find(|id| RESERVED_NAMES.contains(&id.to_string().as_str()))
-        .map(|id| {
-            syn::Error::new(
-                id.span(),
-                "Reserved domain identifier name. Please use a different name",
-            )
-            .to_compile_error()
-        })
+    {
+        Some(id) => Err(syn::Error::new(
+            id.span(),
+            format!("`{id}` is a reserved domain identifier name. Please use a different name"),
+        )),
+        None => Ok(()),
+    }
 }

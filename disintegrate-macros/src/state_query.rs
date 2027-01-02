@@ -2,9 +2,11 @@ use proc_macro2::{Ident, TokenStream};
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
 use syn::token::Comma;
-use syn::{Data, DeriveInput, Error};
+use syn::{Data, DeriveInput, Error, Type};
 use syn::{DataStruct, LitStr};
 
+use crate::krate::disintegrate_path;
+use crate::reserved_identifier_names;
 use crate::symbol::{ID, RENAME, STATE_QUERY};
 
 enum StateQueryOptionalArgs {
@@ -26,13 +28,13 @@ impl Parse for StateQueryOptionalArgs {
 }
 
 struct StateQueryArgs {
-    event: Ident,
+    event: Type,
     optional_args: Vec<StateQueryOptionalArgs>,
 }
 
 impl Parse for StateQueryArgs {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let event = input.parse::<Ident>()?;
+        let event = input.parse::<Type>()?;
 
         let comma = input.parse::<Comma>().ok();
 
@@ -54,12 +56,21 @@ impl Parse for StateQueryArgs {
 pub fn state_query_inner(ast: &DeriveInput) -> Result<TokenStream, Error> {
     match ast.data {
         Data::Struct(ref data) => impl_struct(ast, data),
-        _ => panic!("Not supported type"),
+        Data::Enum(ref data) => Err(Error::new(
+            data.enum_token.span,
+            "`StateQuery` can only be derived for structs",
+        )),
+        Data::Union(ref data) => Err(Error::new(
+            data.union_token.span,
+            "`StateQuery` can only be derived for structs",
+        )),
     }
 }
 
 fn impl_struct(ast: &DeriveInput, data: &DataStruct) -> syn::Result<TokenStream> {
+    let krate = disintegrate_path();
     let state_query_ident = ast.ident.clone();
+    let (impl_generics, ty_generics, where_clause) = ast.generics.split_for_impl();
 
     let state_query_attrs: Vec<_> = ast
         .attrs
@@ -96,64 +107,50 @@ fn impl_struct(ast: &DeriveInput, data: &DataStruct) -> syn::Result<TokenStream>
         .flat_map(|f| f.ident.as_ref())
         .collect();
 
-    let state_query = impl_state_query(event_type.clone(), &identifiers_fields);
+    reserved_identifier_names(&identifiers_fields)?;
+
+    let state_query = if identifiers_fields.is_empty() {
+        quote!(#krate::query!(#event_type))
+    } else {
+        quote!(#krate::query!(#event_type; #(#identifiers_fields == self.#identifiers_fields),*))
+    };
+
+    let generic_params = ast.generics.params.iter();
+    let from_where_clause = match where_clause {
+        Some(where_clause) => quote!(#where_clause,),
+        None => quote!(where),
+    };
 
     Ok(quote! {
         #[automatically_derived]
-        impl disintegrate::StateQuery for #state_query_ident {
+        impl #impl_generics #krate::StateQuery for #state_query_ident #ty_generics #where_clause {
             const NAME: &'static str = #state_query_name;
 
             type Event = #event_type;
 
-            fn query<ID: disintegrate::EventId>(&self) -> disintegrate::StreamQuery<ID, Self::Event> {
+            fn query<ID: #krate::EventId>(&self) -> #krate::StreamQuery<ID, Self::Event> {
                 #state_query
             }
         }
 
-        impl<ID, E> From<#state_query_ident> for disintegrate::StreamQuery<ID, E>
-        where
-            ID: disintegrate::EventId,
-            E: disintegrate::Event + Clone, <#state_query_ident as disintegrate::StateQuery>::Event: Into<E>
+        #[automatically_derived]
+        impl<ID, E, #(#generic_params,)*> From<#state_query_ident #ty_generics> for #krate::StreamQuery<ID, E>
+        #from_where_clause
+            ID: #krate::EventId,
+            E: #krate::Event + Clone,
+            <#state_query_ident #ty_generics as #krate::StateQuery>::Event: Into<E>
          {
-            fn from(state: #state_query_ident) -> Self {
-                state.query().cast()
+            fn from(state: #state_query_ident #ty_generics) -> Self {
+                #krate::StateQuery::query(&state).cast()
             }
         }
 
-        impl #state_query_ident {
-            pub fn exclude_events<ID: disintegrate::EventId>(&self, events: &'static [&'static str]) -> disintegrate::StreamQuery<ID, <Self as disintegrate::StateQuery>::Event> {
-                self.query().exclude_events(events)
+        #[automatically_derived]
+        impl #impl_generics #state_query_ident #ty_generics #where_clause {
+            pub fn exclude_events<ID: #krate::EventId>(&self, events: &'static [&'static str]) -> #krate::StreamQuery<ID, <Self as #krate::StateQuery>::Event> {
+                #krate::StateQuery::query(self).exclude_events(events)
             }
         }
 
     })
-}
-
-fn impl_state_query(event_type: Ident, identifiers_fields: &[&Ident]) -> TokenStream {
-    if identifiers_fields.is_empty() {
-        quote! {
-            disintegrate::query!(#event_type)
-        }
-    } else {
-        let filters = impl_state_filters(identifiers_fields);
-        quote! {
-            disintegrate::query!(#event_type; #filters)
-        }
-    }
-}
-
-fn impl_state_filters(identifiers_fields: &[&Ident]) -> Option<TokenStream> {
-    if identifiers_fields.is_empty() {
-        return None;
-    }
-
-    if identifiers_fields.len() == 1 {
-        Some(quote! {#(#identifiers_fields == self.#identifiers_fields)*})
-    } else {
-        let first = identifiers_fields[0];
-        let rest = impl_state_filters(&identifiers_fields[1..]);
-        Some(quote! {
-             #first == self.#first, #rest
-        })
-    }
 }
