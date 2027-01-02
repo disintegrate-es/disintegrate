@@ -29,11 +29,13 @@ pub enum Error {
     Concurrency,
 }
 
-/// Maps a serialization failure raised by a `SERIALIZABLE` transaction to [`Error::Concurrency`].
+/// Maps a database error to an event store error.
 ///
-/// Postgres can abort any statement of the transaction with `40001`, not only the commit, so
-/// every statement of an append must go through this.
-pub(crate) fn map_concurrency_err(err: sqlx::Error) -> Error {
+/// A serialization failure (`40001`) of a `SERIALIZABLE` transaction becomes
+/// [`Error::Concurrency`]; any other error becomes [`Error::Database`]. Postgres can abort any
+/// statement of the transaction with `40001`, not only the commit, so every statement of an
+/// append must go through this.
+pub(crate) fn map_database_err(err: sqlx::Error) -> Error {
     if let sqlx::Error::Database(ref description) = err {
         if description.code().as_deref() == Some("40001") {
             return Error::Concurrency;

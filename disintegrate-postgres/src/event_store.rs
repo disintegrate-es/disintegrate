@@ -16,7 +16,7 @@ use std::error::Error as StdError;
 
 use std::marker::PhantomData;
 
-use crate::error::map_concurrency_err;
+use crate::error::map_database_err;
 use crate::{Error, Migrator, PgEventId};
 use async_stream::stream;
 use async_trait::async_trait;
@@ -104,12 +104,12 @@ where
         sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
             .execute(&mut **tx)
             .await
-            .map_err(map_concurrency_err)?;
+            .map_err(map_database_err)?;
 
         sqlx::query("SELECT event_store_begin_epoch()")
             .execute(&mut **tx)
             .await
-            .map_err(map_concurrency_err)?;
+            .map_err(map_database_err)?;
 
         let mut exists_qb =
             sqlx::QueryBuilder::<sqlx::Postgres>::new("SELECT EXISTS (SELECT 1 FROM event WHERE ");
@@ -121,7 +121,7 @@ where
             .build_query_scalar()
             .fetch_one(&mut **tx)
             .await
-            .map_err(map_concurrency_err)?;
+            .map_err(map_database_err)?;
         if exists {
             return Err(Error::Concurrency);
         }
@@ -131,7 +131,7 @@ where
             .build()?
             .fetch_all(&mut **tx)
             .await
-            .map_err(map_concurrency_err)?
+            .map_err(map_database_err)?
             .into_iter()
             .map(|r| r.get(0))
             .collect();
@@ -279,7 +279,7 @@ where
 
         let persisted_events = self.append_in_tx(&mut tx, events, query, version).await?;
 
-        tx.commit().await.map_err(map_concurrency_err)?;
+        tx.commit().await.map_err(map_database_err)?;
 
         Ok(persisted_events)
     }
