@@ -66,7 +66,6 @@ macro_rules! impl_multi_state {
             E: Event + Clone,
             $($ty: StateQuery + StateMutate,)*
             $last: StateQuery + StateMutate,
-            <$last as StateQuery>::Event: TryFrom<E> + Into<E>,
             $(<$ty as StateQuery>::Event: TryFrom<E> + Into<E>,)*
             <$last as StateQuery>::Event: TryFrom<E> + Into<E>,
             $(<<$ty as StateQuery>::Event as TryFrom<E>>::Error:
@@ -83,7 +82,7 @@ macro_rules! impl_multi_state {
                     }
                 )*
                 if $last.matches_item(&item) {
-                    $last.mutate_part(item.clone());
+                    $last.mutate_part(item);
                 }
             }
 
@@ -238,7 +237,14 @@ impl<ID: EventId, S: StateQuery> StatePart<ID, S> {
     {
         match item {
             StreamItem::End(_) => true,
-            StreamItem::Event(event) => self.query_part().cast().matches(event),
+            // Events up to the version of the state part have already been applied.
+            StreamItem::Event(event) => {
+                event.id() > self.version
+                    && self
+                        .inner
+                        .query::<ID>()
+                        .matches_parts(event.name(), &event.domain_ids())
+            }
         }
     }
     pub fn mutate_part<E>(&mut self, item: StreamItem<ID, E>)
@@ -253,9 +259,19 @@ impl<ID: EventId, S: StateQuery> StatePart<ID, S> {
                 self.version = version;
             }
             StreamItem::Event(event) => {
-                self.version = event.id;
+                let event_id = event.id;
+                // `matches_item` only accepts events selected by the query of this state part,
+                // and that query only selects events of `S::Event`.
+                let event = match event.event.try_into() {
+                    Ok(event) => event,
+                    Err(err) => panic!(
+                        "state query `{}` matched an event it cannot convert: {err}",
+                        S::NAME
+                    ),
+                };
+                self.version = event_id;
                 self.applied_events += 1;
-                self.inner.mutate(event.event.try_into().unwrap());
+                self.inner.mutate(event);
             }
         }
     }

@@ -20,29 +20,32 @@ impl QueryBuilderExt for QueryBuilder<Postgres> {
     where
         QE: Event + Clone,
     {
+        if query.filters().is_empty() {
+            // No filter selects nothing, and an empty criteria expression is not valid SQL.
+            return self.push("FALSE");
+        }
+
         let mut filters = query.filters().iter().peekable();
         while let Some(filter) = filters.next() {
-            let events: Vec<&str> = if let Some(excluded_events) = filter.excluded_events() {
-                filter
-                    .events()
-                    .iter()
-                    .filter(|e| !excluded_events.contains(e))
-                    .cloned()
-                    .collect()
-            } else {
-                filter.events().to_vec()
-            };
-            let has_events = !events.is_empty();
+            let events = filter.selected_events();
 
             self.push("(");
+
+            if events.is_empty() {
+                // Every event of the filter has been excluded, so the filter matches nothing.
+                // Without this the criteria would degenerate either into `()`, which is not
+                // valid SQL, or into a bare `event_id > $n`, which matches every event.
+                self.push("FALSE)");
+                if filters.peek().is_some() {
+                    self.push(" OR ");
+                }
+                continue;
+            }
 
             if filter.origin() > 0 {
                 self.push("event_id > ");
                 self.push_bind(filter.origin());
-
-                if has_events {
-                    self.push(" AND (");
-                }
+                self.push(" AND (");
             }
 
             let mut events_iter = events.iter().peekable();
@@ -50,11 +53,14 @@ impl QueryBuilderExt for QueryBuilder<Postgres> {
                 self.push("(event_type = ");
                 self.push_bind(event.to_string());
 
-                let event_info = QE::SCHEMA.event_info(event).unwrap();
+                // An event selected by a filter always belongs to the schema of `QE`, so it
+                // always has an `EventInfo`. If it did not, no identifier of the filter
+                // could apply to it.
+                let event_info = QE::SCHEMA.event_info(event);
                 let mut event_identifiers = filter
                     .identifiers()
                     .iter()
-                    .filter(|(ident, _)| event_info.has_domain_id(ident))
+                    .filter(|(ident, _)| event_info.is_some_and(|info| info.has_domain_id(ident)))
                     .peekable();
 
                 if event_identifiers.peek().is_some() {
@@ -86,7 +92,7 @@ impl QueryBuilderExt for QueryBuilder<Postgres> {
                 }
             }
 
-            if filter.origin() > 0 && has_events {
+            if filter.origin() > 0 {
                 self.push(")");
             }
 
@@ -204,6 +210,30 @@ mod tests {
         let query =
             query!(TestEvent; bar_id == "value1").exclude_events(event_types!(TestEvent, [Bar]));
         assert_eq!(build_sql(&query), "((event_type = $1))");
+    }
+
+    #[test]
+    fn it_builds_a_criteria_that_matches_nothing_when_all_events_are_excluded() {
+        let query = query!(TestEvent).exclude_events(event_types!(TestEvent, [Bar, Foo]));
+        assert_eq!(build_sql(&query), "(FALSE)");
+    }
+
+    #[test]
+    fn it_builds_a_criteria_that_matches_nothing_when_all_events_are_excluded_with_an_origin() {
+        let query = query!(10 => TestEvent; foo_id == "value")
+            .exclude_events(event_types!(TestEvent, [Bar, Foo]));
+        assert_eq!(build_sql(&query), "(FALSE)");
+    }
+
+    #[test]
+    fn it_builds_a_criteria_that_matches_nothing_when_a_unioned_filter_excludes_all_events() {
+        let query: StreamQuery<PgEventId, TestEvent> = query!(TestEvent; bar_id == "value1")
+            .exclude_events(event_types!(TestEvent, [Bar, Foo]))
+            .union(&query!(TestEvent; foo_id == "value2"));
+        assert_eq!(
+            build_sql(&query),
+            "(FALSE) OR ((event_type = $1) OR (event_type = $2 AND foo_id = $3))"
+        );
     }
 
     #[test]
