@@ -119,11 +119,7 @@ impl<SS> DecisionMaker<SS> {
         }
         let events = self
             .state_store
-            .persist(
-                loaded_state,
-                changes.into_iter().collect(),
-                decision.validation_query(),
-            )
+            .persist(loaded_state, changes, decision.validation_query())
             .await
             .map_err(Error::StateStore)?;
 
