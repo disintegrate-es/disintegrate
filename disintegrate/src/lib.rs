@@ -43,7 +43,7 @@ pub use disintegrate_macros::{Event, StateQuery};
 
 #[cfg(feature = "serde")]
 pub mod serde {
-    //! # Event Store Serialization Deserializaion.
+    //! # Event Store Serialization Deserialization.
     #[cfg(feature = "serde-avro")]
     #[doc(inline)]
     pub use disintegrate_serde::serde::avro;
@@ -72,5 +72,12 @@ macro_rules! all_the_tuples {
         $name!([T1, T2], T3);
         $name!([T1, T2, T3], T4);
         $name!([T1, T2, T3, T4], T5);
+        $name!([T1, T2, T3, T4, T5], T6);
+        $name!([T1, T2, T3, T4, T5, T6], T7);
+        $name!([T1, T2, T3, T4, T5, T6, T7], T8);
+        $name!([T1, T2, T3, T4, T5, T6, T7, T8], T9);
+        $name!([T1, T2, T3, T4, T5, T6, T7, T8, T9], T10);
+        $name!([T1, T2, T3, T4, T5, T6, T7, T8, T9, T10], T11);
+        $name!([T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11], T12);
     };
 }

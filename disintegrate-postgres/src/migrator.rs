@@ -12,10 +12,22 @@ use sqlx::AssertSqlSafe;
 
 use crate::PgEventStore;
 
+/// The column names the `event` table uses for its own bookkeeping.
+///
+/// A domain identifier cannot be named after one of them, otherwise its column would clash
+/// with an existing one. The `Event` derive rejects them at compile time and
+/// [`Migrator::init_event_store`] rejects them at startup.
+pub const RESERVED_DOMAIN_ID_NAMES: &[&str] = &["event_id", "payload", "event_type", "inserted_at"];
+
 /// PostgreSQL Migrator error.
 #[derive(thiserror::Error, Debug)]
-#[error(transparent)]
-pub struct Error(#[from] sqlx::Error);
+pub enum Error {
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+    /// A domain identifier is named after a column reserved by the event store.
+    #[error("`{0}` is a reserved domain identifier name. Please use a different name")]
+    ReservedDomainIdName(String),
+}
 
 /// Helper for initializing and migrating the `PgEventStore` database schema.
 ///
@@ -44,8 +56,6 @@ where
 
     /// Init `PgEventStore` database
     pub async fn init_event_store(&self) -> Result<(), Error> {
-        const RESERVED_NAMES: &[&str] = &["event_id", "payload", "event_type", "inserted_at"];
-
         sqlx::query(include_str!("event_store/sql/seq_event_event_id.sql"))
             .execute(&self.event_store.pool)
             .await?;
@@ -66,11 +76,8 @@ where
         .execute(&self.event_store.pool)
         .await?;
         for domain_id in E::SCHEMA.domain_ids {
-            if RESERVED_NAMES.contains(&domain_id.ident) {
-                panic!(
-                    "Domain id name {domain_id} is reserved. Please use a different name.",
-                    domain_id = domain_id.ident
-                );
+            if RESERVED_DOMAIN_ID_NAMES.contains(&domain_id.ident) {
+                return Err(Error::ReservedDomainIdName(domain_id.ident.to_string()));
             }
             self.add_domain_id_column("event", domain_id).await?;
         }
@@ -177,8 +184,10 @@ where
         .await?;
 
         if index_type.is_some_and(|ty| ty == "hash") {
+            // Built concurrently so that the migration does not block writes on a table
+            // that is, by definition, already populated.
             sqlx::query(AssertSqlSafe(format!(
-                "CREATE INDEX IF NOT EXISTS {index_name}_tmp ON {table} ({column})"
+                "CREATE INDEX CONCURRENTLY IF NOT EXISTS {index_name}_tmp ON {table} ({column})"
             )))
             .execute(&self.event_store.pool)
             .await?;

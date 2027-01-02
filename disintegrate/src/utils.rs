@@ -1,4 +1,33 @@
 #![doc(hidden)]
+//! Const evaluation helpers backing the `Event` derive.
+//!
+//! The macros in this module are an implementation detail of `disintegrate-macros` and are
+//! not covered by the semver guarantees of the crate.
+//!
+//! They all take the comparison or mapping function as a `const fn` *statement*, which they
+//! expand inside their own block and then call by name. The statement must therefore define
+//! a function literally named `compare` (for `const_slice_sort`, `const_count_dup` and
+//! `const_slice_unique`) or `map` (for `const_slice_iter`).
+
+/// Builds an array of `$len` elements of type `$ty`, using `$first` as the filler value.
+///
+/// A zero-length array cannot be built with the `[value; N]` syntax when no value is
+/// available, hence the transmute of an empty byte array, which is sound because the
+/// resulting array is empty as well.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! const_array_filled_with {
+    ($ty:ty, $len:expr, $first:expr) => {
+        if $len == 0 {
+            #[allow(clippy::missing_transmute_annotations)]
+            unsafe {
+                std::mem::transmute([0u8; std::mem::size_of::<$ty>() * $len])
+            }
+        } else {
+            [$first; $len]
+        }
+    };
+}
 
 #[macro_export]
 #[doc(hidden)]
@@ -10,11 +39,7 @@ macro_rules! const_slice_unique {
             const DUPLICATES: usize = $crate::const_count_dup!(A, $compare);
             const LEN: usize = A.len() - DUPLICATES;
 
-            let mut out: [_; LEN] = if LEN == 0 {
-                unsafe { std::mem::transmute([0u8; std::mem::size_of::<$ty>() * LEN]) }
-            } else {
-                [A[0]; LEN]
-            };
+            let mut out: [_; LEN] = $crate::const_array_filled_with!($ty, LEN, A[0]);
 
             let mut r: usize = 1;
             let mut w: usize = 1;
@@ -60,14 +85,11 @@ macro_rules! const_slices_concat {
         &{
             const A: &[$ty] = $a;
             const B: &[$ty] = $b;
-            let mut out: [_; { A.len() + B.len() }] = if A.len() == 0 && B.len() == 0 {
-                unsafe {
-                    std::mem::transmute([0u8; std::mem::size_of::<$ty>() * (A.len() + B.len())])
-                }
-            } else if A.len() == 0 {
-                [B[0]; { A.len() + B.len() }]
+            const LEN: usize = A.len() + B.len();
+            let mut out: [_; LEN] = if A.len() == 0 {
+                $crate::const_array_filled_with!($ty, LEN, B[0])
             } else {
-                [A[0]; { A.len() + B.len() }]
+                $crate::const_array_filled_with!($ty, LEN, A[0])
             };
             let mut i = 0;
             while i < A.len() {
@@ -91,17 +113,13 @@ macro_rules! const_slice_sort {
         &{
             $compare
             const A: &[$ty] = $a;
-            let mut out: [_; A.len()] = if A.len() == 0 {
-                unsafe { std::mem::transmute([0u8; std::mem::size_of::<$ty>() * A.len()]) }
-            } else {
-                [A[0]; A.len()]
-            };
+            let mut out: [_; A.len()] = $crate::const_array_filled_with!($ty, A.len(), A[0]);
 
             let mut i = 1;
             while i < A.len() {
                 out[i] = A[i];
                 let mut j = i;
-                while j > 0 && compare(out[j], out[j - 1]) == -1 {
+                while j > 0 && compare(out[j], out[j - 1]) < 0 {
                     out.swap(j, j - 1);
 
                     j -= 1;
@@ -118,12 +136,8 @@ macro_rules! const_slice_sort {
 macro_rules! const_slice_iter {
     ($slice:ident, $map:stmt) => {{
         $map
-        let mut out: [_; $slice.len()] = if $slice.len() == 0 {
-            #[allow(clippy::missing_transmute_annotations)]
-            unsafe { std::mem::transmute([0u8; std::mem::size_of::<&str>() * $slice.len()]) }
-        } else {
-            [""; $slice.len()]
-        };
+        let mut out: [_; $slice.len()] =
+            $crate::const_array_filled_with!(&str, $slice.len(), "");
         let mut i = 0;
         while i < $slice.len() {
             out[i] = map($slice[i]);
@@ -133,20 +147,23 @@ macro_rules! const_slice_iter {
     }};
 }
 
+/// Returns `true` when every element of `b` is also an element of `a`.
 pub const fn include(a: &[&str], b: &[&str]) -> bool {
-    let mut i = 0;
     let mut j = 0;
-
-    while i < a.len() && j < b.len() {
-        if eq(a[i], b[j]) {
-            j += 1;
-            i = 0;
-        } else {
+    while j < b.len() {
+        let mut i = 0;
+        loop {
+            if i == a.len() {
+                return false;
+            }
+            if eq(a[i], b[j]) {
+                break;
+            }
             i += 1;
         }
+        j += 1;
     }
-
-    j == b.len()
+    true
 }
 
 pub const fn compare(lhs: &str, rhs: &str) -> i8 {

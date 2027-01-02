@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use disintegrate::{Event, Identifier};
-use disintegrate_serde::Serde;
+use disintegrate_serde::{Error, Serde};
 use sqlx::postgres::PgArguments;
 use sqlx::query::Query;
 use sqlx::Postgres;
@@ -39,15 +39,30 @@ where
     }
 
     /// Builds the SQL batch insert query.
-    pub fn build(&'a mut self) -> Query<'a, Postgres, PgArguments> {
-        if self.events.is_empty() {
-            panic!("Cannot build an insert query with no events");
-        }
+    ///
+    /// # Panics
+    ///
+    /// Panics if the builder was created with no events. Callers must skip the insert
+    /// altogether in that case, since there is no valid `INSERT .. VALUES` for an empty
+    /// batch.
+    pub fn build(&'a mut self) -> Result<Query<'a, Postgres, PgArguments>, Error> {
+        assert!(
+            !self.events.is_empty(),
+            "cannot build an insert query with no events"
+        );
 
         let mut all_identifiers: BTreeSet<Identifier> = BTreeSet::new();
         for event in self.events.iter() {
             all_identifiers.extend(event.domain_ids().keys());
         }
+
+        // Serialized up front so that a failure is reported instead of unwinding from
+        // inside the `push_values` closure.
+        let payloads = self
+            .events
+            .iter()
+            .map(|event| self.serde.serialize(event.clone()))
+            .collect::<Result<Vec<_>, _>>()?;
 
         let mut separated_builder = self.builder.separated(",");
 
@@ -59,25 +74,30 @@ where
 
         separated_builder.push_unseparated(") ");
 
-        self.builder.push_values(self.events, |mut b, event| {
-            b.push_bind(event.name());
-            b.push_bind(self.serde.serialize(event.clone()));
-            let event_identifiers = event.domain_ids();
-            for ident in &all_identifiers {
-                if let Some(value) = event_identifiers.get(ident) {
-                    match value {
-                        disintegrate::IdentifierValue::String(value) => b.push_bind(value.clone()),
-                        disintegrate::IdentifierValue::i64(value) => b.push_bind(value),
-                        disintegrate::IdentifierValue::Uuid(value) => b.push_bind(value),
-                    };
-                } else {
-                    b.push("NULL");
+        self.builder.push_values(
+            self.events.iter().zip(payloads),
+            |mut b, (event, payload)| {
+                b.push_bind(event.name());
+                b.push_bind(payload);
+                let event_identifiers = event.domain_ids();
+                for ident in &all_identifiers {
+                    if let Some(value) = event_identifiers.get(ident) {
+                        match value {
+                            disintegrate::IdentifierValue::String(value) => {
+                                b.push_bind(value.clone())
+                            }
+                            disintegrate::IdentifierValue::i64(value) => b.push_bind(*value),
+                            disintegrate::IdentifierValue::Uuid(value) => b.push_bind(*value),
+                        };
+                    } else {
+                        b.push("NULL");
+                    }
                 }
-            }
-        });
+            },
+        );
 
         self.builder.push(" RETURNING (event_id)");
-        self.builder.build()
+        Ok(self.builder.build())
     }
 }
 
@@ -169,7 +189,7 @@ mod tests {
         let serde = disintegrate_serde::serde::json::Json::default();
         let mut insert_query = InsertEventsBuilder::new(events, &serde);
         assert_eq!(
-            insert_query.build().sql(),
+            insert_query.build().unwrap().sql(),
             "INSERT INTO event (event_type,payload,cart_id,product_id) VALUES ($1, $2, $3, $4), ($5, $6, $7, $8) RETURNING (event_id)"
         );
     }

@@ -99,15 +99,17 @@ impl<ID: EventId, E: Event + Clone> StreamQuery<ID, E> {
         let filters = self
             .filters
             .iter()
-            .map(|f| StreamFilter {
-                excluded_events: Some(
-                    excluded_events
-                        .iter()
-                        .filter(|e| f.events.contains(e))
-                        .cloned()
-                        .collect(),
-                ),
-                ..f.clone()
+            .map(|f| {
+                let mut excluded = f.excluded_events.clone().unwrap_or_default();
+                for event in excluded_events {
+                    if f.events.contains(event) && !excluded.contains(event) {
+                        excluded.push(event);
+                    }
+                }
+                StreamFilter {
+                    excluded_events: Some(excluded),
+                    ..f.clone()
+                }
             })
             .collect();
 
@@ -120,41 +122,46 @@ impl<ID: EventId, E: Event + Clone> StreamQuery<ID, E> {
 
     /// Checks if the stream query matches the given event.
     pub fn matches(&self, event: &PersistedEvent<ID, E>) -> bool {
+        let name = event.name();
+        let domain_ids = event.domain_ids();
         self.filters.iter().any(|filter| {
-            if let Some(excluded_events) = &filter.excluded_events {
-                if excluded_events.contains(&event.name()) {
-                    return false;
-                }
-            }
-
-            if !filter.events.contains(&event.name()) {
+            if !filter.matches_name(name) {
                 return false;
             }
 
             if filter
                 .identifiers
                 .iter()
-                .any(|(ident, value)| event.domain_ids().get(ident) != Some(value))
+                .any(|(ident, value)| domain_ids.get(ident) != Some(value))
             {
                 return false;
             }
 
-            if event.id() <= filter.origin {
-                return false;
-            }
-
-            true
+            event.id() > filter.origin
         })
     }
 
+    /// Checks if the stream query selects events with the given name.
+    ///
+    /// This only takes the event name into account: an event whose name is selected by the
+    /// query may still be filtered out by the domain identifiers or the origin of a filter.
     pub fn matches_event(&self, event: &str) -> bool {
+        self.filters.iter().any(|filter| filter.matches_name(event))
+    }
+
+    /// Checks if the stream query matches an event with the given name and domain identifiers,
+    /// ignoring the origin of the filters.
+    ///
+    /// Unlike [`StreamQuery::matches`], this does not require the event type of the query to
+    /// match the type of the event being tested, so it can be used across event types without
+    /// casting the query.
+    pub fn matches_parts(&self, name: &str, domain_ids: &DomainIdSet) -> bool {
         self.filters.iter().any(|filter| {
-            if let Some(excluded_events) = &filter.excluded_events {
-                if excluded_events.contains(&event) {
-                    return false;
-                }
-            }
-            true
+            filter.matches_name(name)
+                && !filter
+                    .identifiers
+                    .iter()
+                    .any(|(ident, value)| domain_ids.get(ident) != Some(value))
         })
     }
 }
@@ -348,14 +355,40 @@ impl<ID: EventId, E: Event + Clone> StreamFilter<ID, E> {
     pub fn excluded_events(&self) -> Option<&Vec<&'static str>> {
         self.excluded_events.as_ref()
     }
+
+    /// Returns the names of the events actually selected by this filter, that is the
+    /// included events minus the excluded ones.
+    ///
+    /// The result can be empty, which means that the filter does not select any event.
+    pub fn selected_events(&self) -> Vec<&'static str> {
+        match &self.excluded_events {
+            Some(excluded) => self
+                .events
+                .iter()
+                .filter(|e| !excluded.contains(e))
+                .copied()
+                .collect(),
+            None => self.events.to_vec(),
+        }
+    }
+
+    /// Checks whether the filter selects the event with the given name.
+    pub fn matches_name(&self, event: &str) -> bool {
+        if let Some(excluded_events) = &self.excluded_events {
+            if excluded_events.contains(&event) {
+                return false;
+            }
+        }
+        self.events.contains(&event)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::ident;
     use crate::stream_query::StreamFilter;
     use crate::utils::tests::*;
     use crate::IdentifierValue;
+    use crate::{ident, Event, PersistedEvent, StreamQuery};
 
     #[test]
     fn test_filter_with_no_origin_and_no_exclude_events() {
@@ -396,5 +429,47 @@ mod tests {
             filter.identifiers[&ident!(#cart_id)],
             IdentifierValue::i64(42)
         );
+    }
+
+    #[test]
+    fn it_matches_only_the_selected_event_names() {
+        let query: StreamQuery<i64, _> = query!(ShoppingCartEvent)
+            .exclude_events(event_types!(ShoppingCartEvent, [ItemRemoved]));
+
+        assert!(query.matches_event("ItemAdded"));
+        assert!(!query.matches_event("ItemRemoved"));
+        assert!(!query.matches_event("AnUnrelatedEvent"));
+    }
+
+    #[test]
+    fn it_accumulates_the_excluded_events() {
+        let query: StreamQuery<i64, _> = query!(ShoppingCartEvent)
+            .exclude_events(event_types!(ShoppingCartEvent, [ItemAdded]))
+            .exclude_events(event_types!(ShoppingCartEvent, [ItemRemoved]));
+
+        assert!(!query.matches_event("ItemAdded"));
+        assert!(!query.matches_event("ItemRemoved"));
+        assert_eq!(query.filters()[0].selected_events(), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn it_does_not_match_an_excluded_event() {
+        let query: StreamQuery<i64, _> = query!(ShoppingCartEvent; cart_id == "c1".to_string())
+            .exclude_events(event_types!(ShoppingCartEvent, [ItemRemoved]));
+
+        assert!(query.matches(&PersistedEvent::new(1, item_added_event("p1", "c1"))));
+        assert!(!query.matches(&PersistedEvent::new(2, item_removed_event("p1", "c1"))));
+        assert!(!query.matches(&PersistedEvent::new(3, item_added_event("p1", "c2"))));
+    }
+
+    #[test]
+    fn it_matches_parts_ignoring_the_origin() {
+        let query: StreamQuery<i64, _> =
+            query!(10 => ShoppingCartEvent; cart_id == "c1".to_string());
+        let event = PersistedEvent::new(1, item_added_event("p1", "c1"));
+
+        assert!(!query.matches(&event));
+        assert!(query.matches_parts(event.name(), &event.domain_ids()));
+        assert!(!query.matches_parts("ItemAdded", &crate::domain_ids! {cart_id: "c2"}));
     }
 }

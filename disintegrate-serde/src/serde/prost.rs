@@ -46,9 +46,9 @@ where
     /// # Returns
     ///
     /// Serialized bytes representing the value in Protobuf format.
-    fn serialize(&self, value: I) -> Vec<u8> {
+    fn serialize(&self, value: I) -> Result<Vec<u8>, Error> {
         let target = O::from(value);
-        target.encode_to_vec()
+        Ok(target.encode_to_vec())
     }
 }
 
@@ -97,7 +97,7 @@ mod tests {
         };
 
         // Serialize the person to bytes
-        let serialized_data = serde_module.serialize(person.clone());
+        let serialized_data = serde_module.serialize(person.clone()).unwrap();
 
         // Deserialize the bytes back to a person
         let deserialized_person = serde_module.deserialize(serialized_data).unwrap();

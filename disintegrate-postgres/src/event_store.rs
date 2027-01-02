@@ -16,6 +16,7 @@ use std::error::Error as StdError;
 
 use std::marker::PhantomData;
 
+use crate::error::map_concurrency_err;
 use crate::{Error, Migrator, PgEventId};
 use async_stream::stream;
 use async_trait::async_trait;
@@ -100,13 +101,21 @@ where
         E: Clone,
         QE: Event + Clone + Send + Sync,
     {
+        // A decision is allowed not to produce any event. There is nothing to append and
+        // nothing to conflict with, so the concurrency check is skipped as well.
+        if events.is_empty() {
+            return Ok(vec![]);
+        }
+
         sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
             .execute(&mut **tx)
-            .await?;
+            .await
+            .map_err(map_concurrency_err)?;
 
         sqlx::query("SELECT event_store_begin_epoch()")
             .execute(&mut **tx)
-            .await?;
+            .await
+            .map_err(map_concurrency_err)?;
 
         let mut exists_qb =
             sqlx::QueryBuilder::<sqlx::Postgres>::new("SELECT EXISTS (SELECT 1 FROM event WHERE ");
@@ -114,16 +123,21 @@ where
             .push_stream_query(&query.change_origin(version))
             .push(")");
 
-        let exists: bool = exists_qb.build_query_scalar().fetch_one(&mut **tx).await?;
+        let exists: bool = exists_qb
+            .build_query_scalar()
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_concurrency_err)?;
         if exists {
             return Err(Error::Concurrency);
         }
 
         let mut insert = InsertEventsBuilder::new(&events, &self.serde);
         let event_ids: Vec<PgEventId> = insert
-            .build()
+            .build()?
             .fetch_all(&mut **tx)
-            .await?
+            .await
+            .map_err(map_concurrency_err)?
             .into_iter()
             .map(|r| r.get(0))
             .collect();
@@ -306,7 +320,7 @@ where
 
         let mut insert = InsertEventsBuilder::new(&events, &self.serde);
         let event_ids: Vec<PgEventId> = insert
-            .build()
+            .build()?
             .fetch_all(&mut *tx)
             .await?
             .into_iter()
@@ -323,13 +337,4 @@ where
 
         Ok(persisted_events)
     }
-}
-
-fn map_concurrency_err(err: sqlx::Error) -> Error {
-    if let sqlx::Error::Database(ref description) = err {
-        if description.code().as_deref() == Some("40001") {
-            return Error::Concurrency;
-        }
-    }
-    Error::Database(err)
 }

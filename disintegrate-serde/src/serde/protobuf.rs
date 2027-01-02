@@ -33,16 +33,11 @@ where
     ///
     /// # Returns
     ///
-    /// A byte vector containing the serialized data.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the serialization from Rust type to Protobuf format fails.
-    fn serialize(&self, value: I) -> Vec<u8> {
+    /// A `Result` containing a byte vector with the serialized data on success, or an
+    /// error on failure.
+    fn serialize(&self, value: I) -> Result<Vec<u8>, Error> {
         let target = O::from(value);
-        target
-            .write_to_bytes()
-            .expect("serialization from rust type to protobuf format should be successful")
+        target.write_to_bytes().map_err(Error::serialization)
     }
 }
 

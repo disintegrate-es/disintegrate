@@ -156,8 +156,24 @@ where
             });
             handles.push(watch_new_events);
         }
-        join_all(handles).await;
-        Ok(())
+
+        // Wait for every task, then surface the first failure: a listener that stops
+        // because its retry policy gave up must not be reported as a successful shutdown.
+        let mut result = Ok(());
+        for outcome in join_all(handles).await {
+            match outcome {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => result = result.and(Err(err)),
+                // The task was cancelled or panicked. A panic is resumed so that it is not
+                // silently turned into a plain error.
+                Err(err) => {
+                    if err.is_panic() {
+                        std::panic::resume_unwind(err.into_panic());
+                    }
+                }
+            }
+        }
+        result
     }
 
     /// Starts the listener process for all the registered event listeners with a shutdown signal.
