@@ -36,8 +36,6 @@
 //! }
 //! ```
 //!
-use lazy_static::lazy_static;
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
@@ -74,19 +72,30 @@ impl Identifier {
         Ok(Self(s))
     }
 
+    /// Creates a new identifier from a string in a constant context.
+    ///
+    /// Unlike [`Identifier::new`], this panics instead of returning an error, so that an
+    /// invalid identifier is reported as a compile error when used to initialize a `const`.
+    /// This is what the [`ident!`](crate::ident) macro uses.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `s` is not a valid identifier.
+    pub const fn new_or_panic(s: &'static str) -> Self {
+        if !Self::is_valid_identifier(s) {
+            panic!("Invalid identifier");
+        }
+        Self(s)
+    }
+
+    /// Creates a new identifier without validating it.
+    ///
     /// # Safety
-    /// This method is marked as unsafe because it is intended to be used only in the `ident!` macro,
-    /// where it is guaranteed that the `s` value passed to it is a valid identifier. The `ident!` macro
-    /// is responsible for ensuring that the string passed to this method is a valid identifier, and
-    /// the checks are intentionally skipped here to avoid redundant checks.
     ///
-    /// It is important to note that if this method is called outside of the `ident!` macro, it may
-    /// result in potentially invalid identifiers, as any object that implements `Into<String>` can be
-    /// passed as `s`, and the result of the `into` method may be an invalid identifier.
-    ///
-    /// Note: If possible, it is generally preferred to use safe methods instead of unsafe ones,
-    /// and to avoid using `unsafe` unless absolutely necessary. If there is a way to achieve the
-    /// same functionality in a safe manner, that should be preferred.
+    /// `s` must be a valid identifier. Kept for backward compatibility: use
+    /// [`Identifier::new_or_panic`] or the [`ident!`](crate::ident) macro instead.
+    #[doc(hidden)]
+    #[deprecated(note = "use `Identifier::new_or_panic` or the `ident!` macro instead")]
     pub const unsafe fn unsafe_new(s: &'static str) -> Self {
         Self(s)
     }
@@ -109,11 +118,24 @@ impl Identifier {
     /// assert_eq!(Identifier::is_valid_identifier("my_identifier"), true);
     /// assert_eq!(Identifier::is_valid_identifier("123"), false);
     /// ```
-    pub fn is_valid_identifier(s: &str) -> bool {
-        lazy_static! {
-            static ref RE: Regex = Regex::new("^[a-zA-Z_][a-zA-Z0-9_]*$").unwrap();
+    pub const fn is_valid_identifier(s: &str) -> bool {
+        // Equivalent to the `^[a-zA-Z_][a-zA-Z0-9_]*$` pattern, but usable in const contexts.
+        let bytes = s.as_bytes();
+        if bytes.is_empty() {
+            return false;
         }
-        RE.is_match(s)
+
+        let mut i = 0;
+        while i < bytes.len() {
+            let b = bytes[i];
+            let is_alpha = b.is_ascii_alphabetic() || b == b'_';
+            if !is_alpha && !(i > 0 && b.is_ascii_digit()) {
+                return false;
+            }
+            i += 1;
+        }
+
+        true
     }
     /// The inner string value of the identifier.
     ///
@@ -127,9 +149,9 @@ impl Identifier {
 
 /// Creates an identifier in a safe manner.
 ///
-/// It takes an identifier name as an argument and constructs an `Identifier` instance
-/// without performing runtime validation. This macro is used internally and ensures
-/// that the identifier passed to it is valid.
+/// It takes an identifier name as an argument and constructs an `Identifier` instance.
+/// The argument is a Rust identifier, so it is always a valid `Identifier`, and the
+/// validation is performed at compile time.
 ///
 /// # Example
 ///
@@ -138,18 +160,12 @@ impl Identifier {
 ///
 /// let identifier = ident!(#my_identifier);
 /// ```
-///
-/// # Safety
-/// The `ident` macro is marked as unsafe because it bypasses the runtime validation of identifiers.
-/// It should only be used in controlled scenarios where it is guaranteed that the identifier passed
-/// to it is a valid identifier.
-///
 #[macro_export]
 macro_rules! ident {
     (#$id:ident) => {{
-        let ident;
-        unsafe { ident = $crate::Identifier::unsafe_new(stringify!($id)) }
-        ident
+        // Evaluated in a const so that the check runs once, at compile time.
+        const IDENT: $crate::Identifier = $crate::Identifier::new_or_panic(stringify!($id));
+        IDENT
     }};
 }
 
@@ -319,6 +335,29 @@ mod tests {
     fn it_cannot_create_non_ascii_identifier() {
         let err = Identifier::new("héllo").unwrap_err();
         assert_eq!(err.to_string(), "Invalid identifier: héllo");
+    }
+
+    #[test]
+    fn it_validates_identifiers_like_the_identifier_pattern() {
+        for valid in ["a", "_", "_a1", "A_b_C", "snake_case_9"] {
+            assert!(Identifier::is_valid_identifier(valid), "{valid}");
+        }
+        for invalid in ["", "1a", "9", "a-b", "a b", "a.b", "é", "a\n"] {
+            assert!(!Identifier::is_valid_identifier(invalid), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn it_creates_identifiers_in_const_contexts() {
+        const IDENT: Identifier = Identifier::new_or_panic("my_identifier");
+        assert_eq!(*IDENT, "my_identifier");
+        assert_eq!(crate::ident!(#my_identifier), IDENT);
+    }
+
+    #[test]
+    #[should_panic(expected = "Invalid identifier")]
+    fn it_panics_when_creating_an_invalid_identifier_with_new_or_panic() {
+        Identifier::new_or_panic("not valid");
     }
 
     #[test]
