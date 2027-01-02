@@ -79,6 +79,25 @@ impl Cart {
     }
 }
 
+/// How long a listener test waits for the expected rows before giving up. Generous, because
+/// it is only ever reached when the test is about to fail: the happy path returns as soon as
+/// the rows show up.
+const LISTENER_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Resolves once the `carts` table holds `expected` rows.
+///
+/// Used as the shutdown signal of a listener, so that the test waits for the work to be done
+/// instead of for a fixed amount of time, which makes it fail on a loaded machine.
+async fn wait_for_carts(pool: PgPool, expected: usize) {
+    let deadline = tokio::time::Instant::now() + LISTENER_TIMEOUT;
+    while tokio::time::Instant::now() < deadline {
+        if Cart::carts(&pool).await.is_ok_and(|c| c.len() >= expected) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 struct CartEventHandler {
     query: StreamQuery<PgEventId, ShoppingCartEvent>,
     pool: PgPool,
@@ -208,9 +227,7 @@ async fn it_runs_event_listeners(pool: PgPool) {
             CartEventHandler::new(pool.clone()).await.unwrap(),
             PgEventListenerConfig::poller(Duration::from_millis(10)),
         )
-        .start_with_shutdown(async {
-            tokio::time::sleep(Duration::from_millis(400)).await;
-        })
+        .start_with_shutdown(wait_for_carts(pool.clone(), 1))
         .await
         .unwrap();
 
@@ -252,9 +269,7 @@ async fn it_runs_event_listener_with_db_listener(pool: PgPool) {
             CartEventHandler::new(pool.clone()).await.unwrap(),
             PgEventListenerConfig::poller(Duration::from_millis(5000)).with_notifier(),
         )
-        .start_with_shutdown(async {
-            tokio::time::sleep(Duration::from_millis(400)).await;
-        })
+        .start_with_shutdown(wait_for_carts(pool.clone(), 1))
         .await
         .unwrap();
 

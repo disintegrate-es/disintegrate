@@ -1,5 +1,5 @@
 //! An `EventListener` implementation for indexing existing fields tagged with `#[id]`.
-use std::{collections::BTreeMap, marker::PhantomData};
+use std::marker::PhantomData;
 
 use async_trait::async_trait;
 use disintegrate::{DomainIdSet, Event, EventListener, PersistedEvent, StreamQuery};
@@ -120,31 +120,43 @@ impl<E: Event + Clone + Send + Sync> EventListener<PgEventId, E> for PgIdIndexer
     }
 
     async fn handle(&self, event: PersistedEvent<PgEventId, E>) -> Result<(), Self::Error> {
-        let mut query_builder = sql_builder(event.id(), event.domain_ids());
+        // An event without domain identifiers has nothing to index, and `UPDATE .. SET`
+        // with no assignment is not valid SQL.
+        let Some(mut query_builder) = sql_builder(event.id(), &event.domain_ids()) else {
+            return Ok(());
+        };
         query_builder.build().execute(&self.pool).await?;
         Ok(())
     }
 }
 
-fn sql_builder(event_id: PgEventId, domain_ids: DomainIdSet) -> sqlx::QueryBuilder<Postgres> {
-    let domain_ids = <BTreeMap<_, _> as Clone>::clone(&domain_ids).into_iter();
+/// Builds the `UPDATE` that backfills the domain identifier columns of an event, or `None`
+/// when the event carries no domain identifier.
+fn sql_builder(
+    event_id: PgEventId,
+    domain_ids: &DomainIdSet,
+) -> Option<sqlx::QueryBuilder<Postgres>> {
+    if domain_ids.is_empty() {
+        return None;
+    }
+
     let mut sql_builder = sqlx::QueryBuilder::new("UPDATE event SET ");
     let mut separated = sql_builder.separated(",");
-    for (id_name, id_value) in domain_ids {
+    for (id_name, id_value) in domain_ids.iter() {
         separated.push(format!("{id_name} = "));
 
         match id_value {
             disintegrate::IdentifierValue::String(value) => {
                 separated.push_bind_unseparated(value.clone())
             }
-            disintegrate::IdentifierValue::i64(value) => separated.push_bind_unseparated(value),
-            disintegrate::IdentifierValue::Uuid(value) => separated.push_bind_unseparated(value),
+            disintegrate::IdentifierValue::i64(value) => separated.push_bind_unseparated(*value),
+            disintegrate::IdentifierValue::Uuid(value) => separated.push_bind_unseparated(*value),
         };
     }
     separated.push_unseparated(" WHERE event_id = ");
     separated.push_bind_unseparated(event_id);
 
-    sql_builder
+    Some(sql_builder)
 }
 
 #[cfg(test)]
@@ -156,11 +168,16 @@ mod test {
     fn it_builds_event_update() {
         let ids = domain_ids! {cart_id: "cart1", product_id: 1, customer_id: 2};
 
-        let builder = sql_builder(1, ids);
+        let builder = sql_builder(1, &ids).expect("the event has domain ids");
 
         assert_eq!(
             builder.sql(),
             "UPDATE event SET cart_id = $1,customer_id = $2,product_id = $3 WHERE event_id = $4"
         );
+    }
+
+    #[test]
+    fn it_does_not_build_an_update_for_an_event_without_domain_ids() {
+        assert!(sql_builder(1, &domain_ids! {}).is_none());
     }
 }

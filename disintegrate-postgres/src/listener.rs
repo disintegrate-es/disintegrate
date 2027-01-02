@@ -156,8 +156,23 @@ where
             });
             handles.push(watch_new_events);
         }
-        join_all(handles).await;
-        Ok(())
+
+        // Wait for every task, then surface the first error instead of discarding it (today
+        // only the notifier task can fail; a listener whose retry policy aborts just stops).
+        let mut result = Ok(());
+        for outcome in join_all(handles).await {
+            match outcome {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => result = result.and(Err(err)),
+                // A panic is resumed so that it is not silently turned into a plain error.
+                Err(err) => {
+                    if err.is_panic() {
+                        std::panic::resume_unwind(err.into_panic());
+                    }
+                }
+            }
+        }
+        result
     }
 
     /// Starts the listener process for all the registered event listeners with a shutdown signal.
