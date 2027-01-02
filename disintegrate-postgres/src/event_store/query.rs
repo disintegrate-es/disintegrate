@@ -32,17 +32,21 @@ impl QueryBuilderExt for QueryBuilder<Postgres> {
             } else {
                 filter.events().to_vec()
             };
-            let has_events = !events.is_empty();
+            if events.is_empty() {
+                // Every event of the filter is excluded: it matches nothing.
+                self.push("(FALSE)");
+                if filters.peek().is_some() {
+                    self.push(" OR ");
+                }
+                continue;
+            }
 
             self.push("(");
 
             if filter.origin() > 0 {
                 self.push("event_id > ");
                 self.push_bind(filter.origin());
-
-                if has_events {
-                    self.push(" AND (");
-                }
+                self.push(" AND (");
             }
 
             let mut events_iter = events.iter().peekable();
@@ -86,7 +90,7 @@ impl QueryBuilderExt for QueryBuilder<Postgres> {
                 }
             }
 
-            if filter.origin() > 0 && has_events {
+            if filter.origin() > 0 {
                 self.push(")");
             }
 
@@ -204,6 +208,31 @@ mod tests {
         let query =
             query!(TestEvent; bar_id == "value1").exclude_events(event_types!(TestEvent, [Bar]));
         assert_eq!(build_sql(&query), "((event_type = $1))");
+    }
+
+    #[test]
+    fn it_builds_criteria_with_all_events_excluded() {
+        let query = query!(TestEvent; bar_id == "value1")
+            .exclude_events(event_types!(TestEvent, [Bar, Foo]));
+        assert_eq!(build_sql(&query), "(FALSE)");
+    }
+
+    #[test]
+    fn it_builds_criteria_with_all_events_excluded_and_origin() {
+        let query = query!(10 => TestEvent; bar_id == "value1")
+            .exclude_events(event_types!(TestEvent, [Bar, Foo]));
+        assert_eq!(build_sql(&query), "(FALSE)");
+    }
+
+    #[test]
+    fn it_builds_criteria_with_union_and_all_events_excluded_in_one_query() {
+        let query: StreamQuery<PgEventId, TestEvent> = query!(TestEvent; bar_id == "value1")
+            .exclude_events(event_types!(TestEvent, [Bar, Foo]))
+            .union(&query!(10 => TestEvent; foo_id == "value2"));
+        assert_eq!(
+            build_sql(&query),
+            "(FALSE) OR (event_id > $1 AND ((event_type = $2) OR (event_type = $3 AND foo_id = $4)))"
+        );
     }
 
     #[test]
