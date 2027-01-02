@@ -118,7 +118,7 @@ where
             .build_query_scalar()
             .fetch_one(&mut **tx)
             .await
-            .map_err(map_concurrency_err)?;
+            .map_err(map_database_err)?;
         if exists {
             return Err(Error::Concurrency);
         }
@@ -128,7 +128,7 @@ where
             .build()
             .fetch_all(&mut **tx)
             .await
-            .map_err(map_concurrency_err)?
+            .map_err(map_database_err)?
             .into_iter()
             .map(|r| r.get(0))
             .collect();
@@ -276,7 +276,7 @@ where
 
         let persisted_events = self.append_in_tx(&mut tx, events, query, version).await?;
 
-        tx.commit().await.map_err(map_concurrency_err)?;
+        tx.commit().await.map_err(map_database_err)?;
 
         Ok(persisted_events)
     }
@@ -330,7 +330,11 @@ where
     }
 }
 
-fn map_concurrency_err(err: sqlx::Error) -> Error {
+/// Maps a database error to an event store error.
+///
+/// A serialization failure (`40001`) of a `SERIALIZABLE` transaction becomes [`Error::Concurrency`];
+/// any other error becomes [`Error::Database`].
+fn map_database_err(err: sqlx::Error) -> Error {
     if let sqlx::Error::Database(ref description) = err {
         if description.code().as_deref() == Some("40001") {
             return Error::Concurrency;
