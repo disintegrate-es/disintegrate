@@ -157,15 +157,14 @@ where
             handles.push(watch_new_events);
         }
 
-        // Wait for every task, then surface the first failure: a listener that stops
-        // because its retry policy gave up must not be reported as a successful shutdown.
+        // Wait for every task, then surface the first error instead of discarding it (today
+        // only the notifier task can fail; a listener whose retry policy aborts just stops).
         let mut result = Ok(());
         for outcome in join_all(handles).await {
             match outcome {
                 Ok(Ok(())) => {}
                 Ok(Err(err)) => result = result.and(Err(err)),
-                // The task was cancelled or panicked. A panic is resumed so that it is not
-                // silently turned into a plain error.
+                // A panic is resumed so that it is not silently turned into a plain error.
                 Err(err) => {
                     if err.is_panic() {
                         std::panic::resume_unwind(err.into_panic());

@@ -184,10 +184,18 @@ where
         .await?;
 
         if index_type.is_some_and(|ty| ty == "hash") {
+            // A concurrent build that failed leaves an invalid index behind. Drop it first,
+            // otherwise a retry would skip the build and rename the invalid index into place.
+            sqlx::query(AssertSqlSafe(format!(
+                "DROP INDEX CONCURRENTLY IF EXISTS {index_name}_tmp"
+            )))
+            .execute(&self.event_store.pool)
+            .await?;
+
             // Built concurrently so that the migration does not block writes on a table
             // that is, by definition, already populated.
             sqlx::query(AssertSqlSafe(format!(
-                "CREATE INDEX CONCURRENTLY IF NOT EXISTS {index_name}_tmp ON {table} ({column})"
+                "CREATE INDEX CONCURRENTLY {index_name}_tmp ON {table} ({column})"
             )))
             .execute(&self.event_store.pool)
             .await?;

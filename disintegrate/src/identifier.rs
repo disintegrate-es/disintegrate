@@ -88,6 +88,18 @@ impl Identifier {
         Self(s)
     }
 
+    /// Creates a new identifier without validating it.
+    ///
+    /// # Safety
+    ///
+    /// `s` must be a valid identifier. Kept for backward compatibility: use
+    /// [`Identifier::new_or_panic`] or the [`ident!`](crate::ident) macro instead.
+    #[doc(hidden)]
+    #[deprecated(note = "use `Identifier::new_or_panic` or the `ident!` macro instead")]
+    pub const unsafe fn unsafe_new(s: &'static str) -> Self {
+        Self(s)
+    }
+
     /// Determines whether a string value is a valid identifier.
     ///
     /// # Arguments
@@ -150,9 +162,11 @@ impl Identifier {
 /// ```
 #[macro_export]
 macro_rules! ident {
-    (#$id:ident) => {
-        $crate::Identifier::new_or_panic(stringify!($id))
-    };
+    (#$id:ident) => {{
+        // Evaluated in a const so that the check runs once, at compile time.
+        const IDENT: $crate::Identifier = $crate::Identifier::new_or_panic(stringify!($id));
+        IDENT
+    }};
 }
 
 /// The `Display` trait implementation enables formatting an `Identifier` for display purposes.
@@ -321,6 +335,29 @@ mod tests {
     fn it_cannot_create_non_ascii_identifier() {
         let err = Identifier::new("héllo").unwrap_err();
         assert_eq!(err.to_string(), "Invalid identifier: héllo");
+    }
+
+    #[test]
+    fn it_validates_identifiers_like_the_identifier_pattern() {
+        for valid in ["a", "_", "_a1", "A_b_C", "snake_case_9"] {
+            assert!(Identifier::is_valid_identifier(valid), "{valid}");
+        }
+        for invalid in ["", "1a", "9", "a-b", "a b", "a.b", "é", "a\n"] {
+            assert!(!Identifier::is_valid_identifier(invalid), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn it_creates_identifiers_in_const_contexts() {
+        const IDENT: Identifier = Identifier::new_or_panic("my_identifier");
+        assert_eq!(*IDENT, "my_identifier");
+        assert_eq!(crate::ident!(#my_identifier), IDENT);
+    }
+
+    #[test]
+    #[should_panic(expected = "Invalid identifier")]
+    fn it_panics_when_creating_an_invalid_identifier_with_new_or_panic() {
+        Identifier::new_or_panic("not valid");
     }
 
     #[test]

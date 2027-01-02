@@ -101,12 +101,6 @@ where
         E: Clone,
         QE: Event + Clone + Send + Sync,
     {
-        // A decision is allowed not to produce any event. There is nothing to append and
-        // nothing to conflict with, so the concurrency check is skipped as well.
-        if events.is_empty() {
-            return Ok(vec![]);
-        }
-
         sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
             .execute(&mut **tx)
             .await

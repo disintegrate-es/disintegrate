@@ -485,3 +485,17 @@ pub mod tests {
             }
     }
 }
+
+#[cfg(test)]
+mod include_tests {
+    use super::include;
+
+    #[test]
+    fn it_checks_that_every_element_is_included() {
+        assert!(include(&["a", "b", "c"], &[]));
+        assert!(include(&["a", "b", "c"], &["c", "a"]));
+        assert!(include(&["a", "b", "c"], &["b", "b"]));
+        assert!(!include(&["a", "b", "c"], &["a", "d"]));
+        assert!(!include(&[], &["a"]));
+    }
+}

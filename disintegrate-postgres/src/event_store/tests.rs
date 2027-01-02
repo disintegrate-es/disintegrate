@@ -607,3 +607,35 @@ async fn it_migrates_to_v4_continuing_after_the_last_event(pool: PgPool) {
         .unwrap();
     assert_eq!(persisted[0].id(), 8);
 }
+
+#[sqlx::test]
+async fn it_migrates_hash_indexes_to_btree(pool: PgPool) {
+    let event_store = PgEventStore::<ShoppingCartEvent, Json<ShoppingCartEvent>>::try_new(
+        pool.clone(),
+        Json::default(),
+    )
+    .await
+    .unwrap();
+    sqlx::query("CREATE INDEX idx_events_type ON event USING HASH (event_type)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Left behind by a concurrent build that failed in a previous run.
+    sqlx::query("CREATE INDEX idx_events_type_tmp ON event (event_type)")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    crate::Migrator::new(event_store)
+        .migrate_v2_1_0_to_v3_0_0()
+        .await
+        .unwrap();
+
+    let index_type: String = sqlx::query_scalar(
+        "SELECT am.amname FROM pg_class c JOIN pg_am am ON am.oid = c.relam WHERE c.relname = 'idx_events_type'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(index_type, "btree");
+}
