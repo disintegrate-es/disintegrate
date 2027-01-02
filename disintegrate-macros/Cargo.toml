@@ -16,6 +16,7 @@ never = []
 
 [dependencies]
 heck = "0.5.0"
+proc-macro-crate = "3.5.0"
 proc-macro2 = "1.0.113"
 quote = "1.0.47"
 syn = { version = "3.0.14", features = ["full"] }

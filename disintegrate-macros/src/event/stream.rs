@@ -2,17 +2,18 @@ use heck::ToSnakeCase;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{
-    bracketed,
+    bracketed, parenthesized,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
     token::Comma,
-    Data, DeriveInput, Error, Field, Ident, Result, Token, Type, Variant,
+    Attribute, Data, DeriveInput, Error, Field, Ident, Path, Result, Token, Variant,
 };
 
-#[derive(Debug)]
 pub struct QueryArgs {
     name: Ident,
     variants: Vec<Ident>,
+    /// Extra traits to derive on the generated enum, from an optional `derive(..)` argument.
+    derives: Vec<Path>,
 }
 
 impl Parse for QueryArgs {
@@ -26,11 +27,33 @@ impl Parse for QueryArgs {
         let variants: Punctuated<Ident, Comma> =
             content.parse_terminated(Ident::parse, Token![,])?;
 
+        let mut derives = vec![];
+        if input.parse::<Comma>().is_ok() && !input.is_empty() {
+            let keyword = input.parse::<Ident>()?;
+            if keyword != "derive" {
+                return Err(Error::new(
+                    keyword.span(),
+                    "expected `derive(..)` as the third argument of `stream`",
+                ));
+            }
+            let content;
+            parenthesized!(content in input);
+            derives = content
+                .parse_terminated(Path::parse, Token![,])?
+                .into_iter()
+                .collect();
+        }
+
         Ok(Self {
             name,
             variants: variants.into_iter().collect(),
+            derives,
         })
     }
+}
+
+fn derive_attr(path: Path) -> Attribute {
+    syn::parse_quote!(#[derive(#path)])
 }
 
 pub fn streams(ast: &DeriveInput) -> Result<Vec<DeriveInput>> {
@@ -38,7 +61,7 @@ pub fn streams(ast: &DeriveInput) -> Result<Vec<DeriveInput>> {
         .iter()
         .filter(|attr| attr.path().is_ident("stream"))
         .map(|g| {
-            let args: QueryArgs = g.parse_args().unwrap();
+            let args: QueryArgs = g.parse_args()?;
             let stream_ident = args.name;
             let selected_variants: Vec<_> = args.variants;
 
@@ -49,6 +72,24 @@ pub fn streams(ast: &DeriveInput) -> Result<Vec<DeriveInput>> {
                     "Can only derive from an enum",
                 )),
             }?;
+
+            // Reject variants that do not exist, otherwise a typo silently produces a
+            // stream that is missing an event.
+            for selected in &selected_variants {
+                if !event_data.variants.iter().any(|v| &v.ident == selected) {
+                    return Err(Error::new(
+                        selected.span(),
+                        format!("the variant `{selected}` does not exist in `{}`", ast.ident),
+                    ));
+                }
+            }
+
+            if selected_variants.is_empty() {
+                return Err(Error::new(
+                    stream_ident.span(),
+                    format!("the stream `{stream_ident}` must select at least one variant"),
+                ));
+            }
 
             let mut stream_data = event_data.clone();
             stream_data.variants = event_data
@@ -61,7 +102,10 @@ pub fn streams(ast: &DeriveInput) -> Result<Vec<DeriveInput>> {
             let mut stream = ast.clone();
             stream.ident = stream_ident;
             stream.data = Data::Enum(stream_data);
-            stream.attrs = vec![];
+            // The attributes of the parent enum are not carried over: its derives are
+            // replaced by the ones `impl_stream` generates, and any helper attribute they
+            // come with would be left without its derive.
+            stream.attrs = args.derives.into_iter().map(derive_attr).collect();
 
             Ok(stream)
         })
@@ -115,7 +159,7 @@ pub fn impl_stream(parent: &DeriveInput, stream: &DeriveInput) -> Result<TokenSt
 
     Ok(quote! {
         #[allow(clippy::enum_variant_names)]
-        #[derive(Clone, Debug, PartialEq, Eq)]
+        #[derive(Clone, Debug, PartialEq)]
         #stream
 
         #[derive(Copy, Clone, Debug)]
@@ -133,7 +177,7 @@ pub fn impl_stream(parent: &DeriveInput, stream: &DeriveInput) -> Result<TokenSt
         impl #event_impl std::convert::From<#stream_ident #stream_ty> for #parent_ident #event_ty #event_where {
             fn from(child: #stream_ident #stream_ty) -> Self {
                 match child {
-                    #(#from_stream_arms),*
+                    #(#from_stream_arms,)*
                 }
             }
         }
@@ -143,8 +187,11 @@ pub fn impl_stream(parent: &DeriveInput, stream: &DeriveInput) -> Result<TokenSt
             type Error = #error;
 
             fn try_from(parent: #parent_ident #event_ty) -> std::result::Result<Self, Self::Error> {
+                // The wildcard is unreachable when the stream selects every variant of the
+                // parent enum, which is a legitimate way to declare a stream.
+                #[allow(unreachable_patterns)]
                 match parent {
-                    #(#try_from_event_arms),*,
+                    #(#try_from_event_arms,)*
                     _ => std::result::Result::Err(#error)
                 }
             }
@@ -173,13 +220,12 @@ fn variant_to_unary_pat(variant: &Variant) -> TokenStream {
     }
 }
 
+/// Builds the binding name of a named field. Only called for `Fields::Named`, so the field
+/// always has an identifier.
 fn snake_case(field: &Field) -> Ident {
-    let ident = field.ident.as_ref().unwrap_or_else(|| {
-        // No ident; the Type must be Path. Use that.
-        match &field.ty {
-            Type::Path(path) => path.path.get_ident().unwrap(),
-            _ => unimplemented!(),
-        }
-    });
+    let ident = field
+        .ident
+        .as_ref()
+        .expect("a named field always has an identifier");
     Ident::new(&ident.to_string().to_snake_case(), ident.span())
 }
