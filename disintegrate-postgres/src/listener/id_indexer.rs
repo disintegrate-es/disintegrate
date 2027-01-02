@@ -42,7 +42,7 @@ use crate::PgEventId;
 ///    use disintegrate_postgres::PgEventStore;
 ///    use std::time::Duration;
 ///    use disintegrate_macros::Event;
-///    use disintegrate::serde::json::Json;
+///    use disintegrate_serde::serde::json::Json;
 ///    use serde::{Serialize, Deserialize};
 ///    use sqlx::PgPool;
 ///

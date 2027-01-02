@@ -147,3 +147,50 @@ async fn it_loads_snapshots(pool: PgPool) {
     assert_eq!(loaded_state.version(), 3);
     assert_eq!(loaded_state.into_state(), expected_state);
 }
+
+async fn insert_snapshot(
+    pool: &PgPool,
+    state: &CartState,
+    payload: Option<&str>,
+    version: PgEventId,
+) {
+    let query_key = query_key(&state.query());
+    let snapshot_id = snapshot_id(CartState::NAME, &query_key);
+    sqlx::query("INSERT INTO snapshot (id, name, query, payload, version) VALUES ($1,$2,$3,$4,$5)")
+        .bind(snapshot_id)
+        .bind(CartState::NAME)
+        .bind(query_key)
+        .bind(payload)
+        .bind(version)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test]
+async fn it_ignores_snapshots_with_an_unreadable_payload(pool: PgPool) {
+    let snapshotter = PgSnapshotter::try_new(pool.clone(), 2).await.unwrap();
+    let default_state = CartState::new("c1", []);
+    insert_snapshot(&pool, &default_state, Some(r#"{"unexpected":true}"#), 3).await;
+
+    let loaded_state = snapshotter
+        .load_snapshot(default_state.clone().into_state_part())
+        .await;
+
+    assert_eq!(loaded_state.version(), 0);
+    assert_eq!(loaded_state.into_state(), default_state);
+}
+
+#[sqlx::test]
+async fn it_ignores_snapshots_without_a_payload(pool: PgPool) {
+    let snapshotter = PgSnapshotter::try_new(pool.clone(), 2).await.unwrap();
+    let default_state = CartState::new("c1", []);
+    insert_snapshot(&pool, &default_state, None, 3).await;
+
+    let loaded_state = snapshotter
+        .load_snapshot(default_state.clone().into_state_part())
+        .await;
+
+    assert_eq!(loaded_state.version(), 0);
+    assert_eq!(loaded_state.into_state(), default_state);
+}
