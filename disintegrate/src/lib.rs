@@ -43,7 +43,7 @@ pub use disintegrate_macros::{Event, StateQuery};
 
 #[cfg(feature = "serde")]
 pub mod serde {
-    //! # Event Store Serialization Deserializaion.
+    //! # Event Store Serialization Deserialization.
     #[cfg(feature = "serde-avro")]
     #[doc(inline)]
     pub use disintegrate_serde::serde::avro;

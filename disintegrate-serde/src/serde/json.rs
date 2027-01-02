@@ -29,8 +29,8 @@ where
     /// # Returns
     ///
     /// Serialized bytes representing the value in JSON format.
-    fn serialize(&self, value: T) -> Vec<u8> {
-        serde_json::to_vec(&value).expect("json serialization should not fail")
+    fn serialize(&self, value: T) -> Result<Vec<u8>, Error> {
+        serde_json::to_vec(&value).map_err(Error::serialization)
     }
 }
 
@@ -70,7 +70,7 @@ mod tests {
             age: 30,
         };
 
-        let serialized_data = json_serializer.serialize(person.clone());
+        let serialized_data = json_serializer.serialize(person.clone()).unwrap();
         let deserialized_person = json_serializer.deserialize(serialized_data).unwrap();
 
         assert_eq!(person, deserialized_person);

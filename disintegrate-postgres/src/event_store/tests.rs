@@ -556,6 +556,7 @@ pub async fn insert_events<E: Event + Clone + Serialize + DeserializeOwned>(
     let serde = disintegrate_serde::serde::json::Json::default();
     InsertEventsBuilder::new(events, &serde)
         .build()
+        .unwrap()
         .execute(pool)
         .await
         .unwrap();

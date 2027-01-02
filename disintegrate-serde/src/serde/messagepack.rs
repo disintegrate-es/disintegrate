@@ -30,8 +30,8 @@ where
     /// # Returns
     ///
     /// Serialized bytes representing the value in MessagePack format.
-    fn serialize(&self, value: T) -> Vec<u8> {
-        rmp_serde::to_vec(&value).expect("MessagePack serialization failed")
+    fn serialize(&self, value: T) -> Result<Vec<u8>, Error> {
+        rmp_serde::to_vec(&value).map_err(Error::serialization)
     }
 }
 
@@ -71,7 +71,7 @@ mod tests {
             age: 30,
         };
 
-        let serialized_data = msgpack_serializer.serialize(person.clone());
+        let serialized_data = msgpack_serializer.serialize(person.clone()).unwrap();
         let deserialized_person = msgpack_serializer.deserialize(serialized_data).unwrap();
 
         assert_eq!(person, deserialized_person);
