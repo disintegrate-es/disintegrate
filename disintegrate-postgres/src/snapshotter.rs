@@ -20,7 +20,7 @@ mod tests;
 /// PostgreSQL implementation for the `Snapshotter` trait.
 ///
 /// The `PgSnapshotter` struct implements the `Snapshotter` trait for PostgreSQL databases.
-/// It allows for stroring and retrieving snapshots of `StateQuery` from PostgreSQL database.
+/// It allows for storing and retrieving snapshots of `StateQuery` from PostgreSQL database.
 #[derive(Clone)]
 pub struct PgSnapshotter {
     pool: PgPool,
@@ -76,16 +76,32 @@ impl StateSnapshotter<PgEventId> for PgSnapshotter {
                 .bind(snapshot_id(S::NAME, &query))
                 .fetch_one(&self.pool)
                 .await;
-        if let Ok(row) = stored_snapshot {
-            let snapshot_name: String = row.get(0);
-            let snapshot_query: String = row.get(1);
-            if S::NAME == snapshot_name && query == snapshot_query {
-                let payload = serde_json::from_str(row.get(2)).unwrap_or(default.into_state());
-                return StatePart::new(row.get(3), payload);
-            }
+        let Ok(row) = stored_snapshot else {
+            return default;
+        };
+        let (
+            Ok(Some(snapshot_name)),
+            Ok(Some(snapshot_query)),
+            Ok(Some(payload)),
+            Ok(Some(version)),
+        ) = (
+            row.try_get::<Option<String>, _>(0),
+            row.try_get::<Option<String>, _>(1),
+            row.try_get::<Option<String>, _>(2),
+            row.try_get::<Option<PgEventId>, _>(3),
+        )
+        else {
+            return default;
+        };
+        if S::NAME != snapshot_name || query != snapshot_query {
+            return default;
         }
-
-        default
+        // An unreadable payload (e.g. the state struct changed) must not keep the
+        // snapshot version, otherwise the events before it would be skipped.
+        match serde_json::from_str(&payload) {
+            Ok(payload) => StatePart::new(version, payload),
+            Err(_) => default,
+        }
     }
 
     async fn store_snapshot<S>(&self, state: &StatePart<PgEventId, S>) -> Result<(), BoxDynError>
@@ -125,8 +141,8 @@ fn snapshot_id(state_name: &str, query: &str) -> Uuid {
 fn query_key<E: Event + Clone>(query: &StreamQuery<PgEventId, E>) -> String {
     let mut result = String::new();
     for f in query.filters() {
-        let excluded_events = if let Some(exclued_events) = f.excluded_events() {
-            format!("-{}", exclued_events.join(","))
+        let excluded_events = if let Some(excluded_events) = f.excluded_events() {
+            format!("-{}", excluded_events.join(","))
         } else {
             "".to_string()
         };

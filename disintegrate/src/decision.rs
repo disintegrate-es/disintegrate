@@ -114,6 +114,9 @@ impl<SS> DecisionMaker<SS> {
         let changes = decision
             .process(&loaded_state.state)
             .map_err(Error::Domain)?;
+        if changes.is_empty() {
+            return Ok(vec![]);
+        }
         let events = self
             .state_store
             .persist(
@@ -195,5 +198,33 @@ mod test {
         let decision_maker = DecisionMaker::new(state_store);
 
         decision_maker.make(mock_add_item).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn it_does_not_persist_a_decision_without_changes() {
+        let mut database = MockDatabase::new();
+
+        database
+            .expect_stream()
+            .once()
+            .return_once(|_| event_stream([item_added_event("p1", "c1")]));
+        database.expect_append::<ShoppingCartEvent>().never();
+
+        let mut mock_noop = MockDecision::new();
+        mock_noop
+            .expect_state_query()
+            .once()
+            .return_once(|| cart("c1", []));
+        mock_noop
+            .expect_process()
+            .once()
+            .return_once(|_| Ok(vec![]));
+
+        let event_store = MockEventStore::new(database);
+        let state_store = EventSourcedStateStore::new(event_store, NoSnapshot);
+        let decision_maker = DecisionMaker::new(state_store);
+
+        let events = decision_maker.make(mock_noop).await.unwrap();
+        assert!(events.is_empty());
     }
 }

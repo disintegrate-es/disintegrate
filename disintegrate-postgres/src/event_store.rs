@@ -263,6 +263,10 @@ where
         E: Clone + 'async_trait,
         QE: Event + Clone + Send + Sync,
     {
+        if events.is_empty() {
+            return Ok(vec![]);
+        }
+
         let mut tx = self.pool.begin().await?;
 
         let persisted_events = self.append_in_tx(&mut tx, events, query, version).await?;
@@ -290,6 +294,10 @@ where
     where
         E: Clone + 'async_trait,
     {
+        if events.is_empty() {
+            return Ok(vec![]);
+        }
+
         let mut tx = self.pool.begin().await?;
 
         sqlx::query("SELECT event_store_begin_epoch()")
