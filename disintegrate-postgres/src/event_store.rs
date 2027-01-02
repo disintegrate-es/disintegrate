@@ -16,6 +16,7 @@ use std::error::Error as StdError;
 
 use std::marker::PhantomData;
 
+use crate::error::map_database_err;
 use crate::{Error, Migrator, PgEventId};
 use async_stream::stream;
 use async_trait::async_trait;
@@ -102,11 +103,13 @@ where
     {
         sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
             .execute(&mut **tx)
-            .await?;
+            .await
+            .map_err(map_database_err)?;
 
         sqlx::query("SELECT event_store_begin_epoch()")
             .execute(&mut **tx)
-            .await?;
+            .await
+            .map_err(map_database_err)?;
 
         let mut exists_qb =
             sqlx::QueryBuilder::<sqlx::Postgres>::new("SELECT EXISTS (SELECT 1 FROM event WHERE ");
@@ -328,17 +331,4 @@ where
 
         Ok(persisted_events)
     }
-}
-
-/// Maps a database error to an event store error.
-///
-/// A serialization failure (`40001`) of a `SERIALIZABLE` transaction becomes [`Error::Concurrency`];
-/// any other error becomes [`Error::Database`].
-fn map_database_err(err: sqlx::Error) -> Error {
-    if let sqlx::Error::Database(ref description) = err {
-        if description.code().as_deref() == Some("40001") {
-            return Error::Concurrency;
-        }
-    }
-    Error::Database(err)
 }
